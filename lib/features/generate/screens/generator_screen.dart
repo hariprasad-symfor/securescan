@@ -1,0 +1,883 @@
+// generator_screen.dart
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_native_contact_picker/model/contact.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_native_contact_picker/flutter_native_contact_picker.dart';
+import '../../../themes.dart';
+
+// Adjust this import to match your project structure for QrResultScreen.
+import 'package:securescan/features/scan/screens/qr_result_screen.dart';
+
+class CreateQRCodePage extends StatefulWidget {
+  const CreateQRCodePage({super.key});
+
+  @override
+  State<CreateQRCodePage> createState() => _CreateQRCodePageState();
+}
+
+class _CreateQRCodePageState extends State<CreateQRCodePage> {
+  String selectedType = "Contact";
+  bool isCreated = false;
+  String qrData = "";
+
+  // Controllers
+  final nameController = TextEditingController();
+  final phoneController = TextEditingController();
+  final emailController = TextEditingController();
+  final companyController = TextEditingController();
+  final designationController = TextEditingController();
+  final addressController = TextEditingController();
+  final urlNameController = TextEditingController();
+  final urlLinkController = TextEditingController();
+  final wifiNameController = TextEditingController();
+  String encryptionValue = "WPA/WPA2";
+  final wifiPasswordController = TextEditingController();
+
+  final GlobalKey _qrKey = GlobalKey();
+
+  // UI state
+  bool _wifiPasswordVisible = false;
+
+  // Field error messages (shown below inputs)
+  String? _nameError;
+  String? _phoneError;
+  String? _emailError;
+  String? _urlNameError;
+  String? _urlLinkError;
+  String? _wifiNameError;
+  String? _wifiPasswordError;
+
+  // Contact picker instance
+  final FlutterNativeContactPicker _contactPicker = FlutterNativeContactPicker();
+
+  @override
+  void initState() {
+    super.initState();
+    // Add listeners so we validate on change:
+    nameController.addListener(_onContactFieldChanged);
+    phoneController.addListener(_onContactFieldChanged);
+    emailController.addListener(_onContactFieldChanged);
+    urlNameController.addListener(_onUrlFieldChanged);
+    urlLinkController.addListener(_onUrlFieldChanged);
+    wifiNameController.addListener(_onWifiFieldChanged);
+    wifiPasswordController.addListener(_onWifiFieldChanged);
+
+    // Ensure URL field has https:// by default if empty and type is URL
+    if (selectedType == "URL" && urlLinkController.text.isEmpty) {
+      urlLinkController.text = 'https://';
+      urlLinkController.selection = TextSelection.fromPosition(
+          TextPosition(offset: urlLinkController.text.length));
+    }
+  }
+
+  // -------------------- SharedPreferences helpers --------------------
+  Future<void> _saveCreatedEntry({
+    required String type,
+    required String value,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final nowStr = _formatNow();
+
+    final line = "$type, $value, $nowStr";
+    final list = prefs.getStringList('created_history') ?? [];
+
+    list.insert(0, line); // newest first
+    await prefs.setStringList('created_history', list);
+  }
+
+  String _formatNow() {
+    final now = DateTime.now();
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    final d = now.day.toString().padLeft(2, '0');
+    final m = months[now.month - 1];
+    final y = now.year.toString();
+    int hour = now.hour;
+    final min = now.minute.toString().padLeft(2, '0');
+    final ampm = hour >= 12 ? 'pm' : 'am';
+    hour = hour % 12;
+    if (hour == 0) hour = 12;
+    return "$d $m $y | $hour:$min $ampm";
+  }
+
+  // -------------------- Validation helpers --------------------
+
+  // email: relaxed but practical
+  static final RegExp _emailReg = RegExp(
+    r"^[\w\.\-+]+@[a-zA-Z0-9\.\-]+\.[a-zA-Z]{2,}$",
+  );
+
+  // phone: exactly 10 digits
+  static final RegExp _phoneReg = RegExp(r'^\d{10}$');
+
+  bool _validateContact({bool setStateErrors = true}) {
+    var ok = true;
+    final name = nameController.text.trim();
+    final phone = phoneController.text.trim();
+    final email = emailController.text.trim();
+
+    final nameErr = name.isEmpty ? "Name is required" : null;
+    final phoneErr = phone.isEmpty
+        ? "Phone is required"
+        : (!_phoneReg.hasMatch(phone) ? "Enter a valid 10-digit number" : null);
+    final emailErr = email.isEmpty
+        ? "Email is required"
+        : (!_emailReg.hasMatch(email) ? "Enter a valid email" : null);
+
+    if (setStateErrors) {
+      setState(() {
+        _nameError = nameErr;
+        _phoneError = phoneErr;
+        _emailError = emailErr;
+      });
+    }
+
+    if (nameErr != null || phoneErr != null || emailErr != null) ok = false;
+    return ok;
+  }
+
+  bool _validateUrl({bool setStateErrors = true}) {
+    var ok = true;
+    final name = urlNameController.text.trim();
+    final link = urlLinkController.text.trim();
+
+    final nameErr = name.isEmpty ? "Name is required" : null;
+
+    String? linkErr;
+    if (link.isEmpty) {
+      linkErr = "Link is required";
+    } else {
+      final l = link.toLowerCase();
+      if (!l.contains('.') && !l.startsWith('http')) linkErr = "Enter a valid link";
+    }
+
+    if (setStateErrors) {
+      setState(() {
+        _urlNameError = nameErr;
+        _urlLinkError = linkErr;
+      });
+    }
+
+    if (nameErr != null || linkErr != null) ok = false;
+    return ok;
+  }
+
+  bool _validateWifi({bool setStateErrors = true}) {
+    var ok = true;
+    final ssid = wifiNameController.text.trim();
+    final pass = wifiPasswordController.text;
+
+    final ssidErr = ssid.isEmpty ? "SSID is required" : null;
+
+    String? passErr;
+    if (encryptionValue.toLowerCase() != 'none') {
+      if (pass.isEmpty) passErr = "Password is required for selected encryption";
+      else if (pass.length < 4) passErr = "Password is too short";
+    }
+
+    if (setStateErrors) {
+      setState(() {
+        _wifiNameError = ssidErr;
+        _wifiPasswordError = passErr;
+      });
+    }
+
+    if (ssidErr != null || passErr != null) ok = false;
+    return ok;
+  }
+
+  void _onContactFieldChanged() {
+    // Run live validation for contact fields only
+    if (selectedType == "Contact") {
+      _validateContact();
+    }
+    setState(() {}); // refresh button enabled state
+  }
+
+  void _onUrlFieldChanged() {
+    if (selectedType == "URL") _validateUrl();
+    setState(() {});
+  }
+
+  void _onWifiFieldChanged() {
+    if (selectedType == "Wifi") _validateWifi();
+    setState(() {});
+  }
+
+  bool get _canCreate {
+    if (selectedType == "Contact") {
+      return _validateContact(setStateErrors: false);
+    } else if (selectedType == "URL") {
+      return _validateUrl(setStateErrors: false);
+    } else {
+      return _validateWifi(setStateErrors: false);
+    }
+  }
+
+  // -------------------- Contact picker flow (flutter_native_contact_picker) -----
+  /// Opens native contact picker, extracts name & phone, populates form,
+  /// immediately builds the MECARD payload, saves to history and navigates
+  /// to the QrResultScreen.
+  Future<void> _pickContactFromDevice() async {
+    try {
+      // Show native contact picker (user picks one contact)
+      final Contact? contact = await _contactPicker.selectContact();
+
+      if (contact == null) return; // user cancelled
+
+      // Extract best-effort fields from returned contact
+      final name = contact.fullName ?? '';
+      String phone = '';
+
+      // flutter_native_contact_picker may return phoneNumbers as List<String>
+      if (contact.phoneNumbers != null && contact.phoneNumbers!.isNotEmpty) {
+        phone = contact.phoneNumbers!.first;
+      } else if (contact.selectedPhoneNumber != null && contact.selectedPhoneNumber!.isNotEmpty) {
+        phone = contact.selectedPhoneNumber!;
+      }
+
+      // Normalize phone: strip non-digits and keep last 10 digits (common approach)
+      final onlyDigits = phone.replaceAll(RegExp(r'\D'), '');
+      final normalized = onlyDigits.length > 10
+          ? onlyDigits.substring(onlyDigits.length - 10)
+          : onlyDigits;
+
+      // Populate form fields (email often isn't provided by this picker)
+      if (name.isNotEmpty) nameController.text = name;
+      if (normalized.isNotEmpty) phoneController.text = normalized;
+
+      // NOTE: we intentionally DO NOT navigate away.
+      // Build MECARD payload (exact same format used by the generator backend)
+      final company = companyController.text.trim();
+      final designation = designationController.text.trim();
+      final address = addressController.text.trim();
+
+      final mec = StringBuffer();
+      mec.write('MECARD:');
+      mec.write('N:${nameController.text};');
+      mec.write('TEL:${phoneController.text};');
+      if (emailController.text.trim().isNotEmpty) {
+        mec.write('EMAIL:${emailController.text.trim()};');
+      }
+      if (company.isNotEmpty) mec.write('ORG:${company};');
+      if (designation.isNotEmpty) mec.write('TITLE:${designation};');
+      if (address.isNotEmpty) mec.write('ADR:${address};');
+      mec.write(';'); // terminate
+
+      final payload = mec.toString();
+
+      // Save to created history and update UI just like other create flows
+      await _saveCreatedEntry(type: 'Contact', value: payload);
+
+      if (!mounted) return;
+      setState(() {
+        qrData = payload;
+        isCreated = true; // show the generated QR UI in this same screen
+      });
+    } catch (e) {
+      // If user cancelled the picker some implementations throw a PlatformException with code 'CANCELED'
+      if (e is PlatformException && e.code == 'CANCELED') {
+        return;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to pick contact: $e')),
+        );
+      }
+    }
+  }
+  // -------------------- Generate QR --------------------
+  void _generateQRCode() async {
+    // Clear previous errors
+    setState(() {
+      _nameError = null;
+      _phoneError = null;
+      _emailError = null;
+      _urlNameError = null;
+      _urlLinkError = null;
+      _wifiNameError = null;
+      _wifiPasswordError = null;
+    });
+
+    if (selectedType == "Contact") {
+      final ok = _validateContact();
+      if (!ok) return;
+
+      // optional fields allowed
+      final company = companyController.text.trim();
+      final designation = designationController.text.trim();
+      final address = addressController.text.trim();
+
+      qrData =
+      "MECARD:N:${nameController.text};TEL:${phoneController.text};EMAIL:${emailController.text};ORG:${company};TITLE:${designation};ADR:${address};;";
+    } else if (selectedType == "URL") {
+      final ok = _validateUrl();
+      if (!ok) return;
+
+      var link = urlLinkController.text.trim();
+      // ensure scheme
+      if (!link.toLowerCase().startsWith('http')) {
+        link = "https://$link";
+      }
+      qrData = link;
+    } else if (selectedType == "Wifi") {
+      final ok = _validateWifi();
+      if (!ok) return;
+
+      final enc = encryptionValue == 'WPA/WPA2' ? 'WPA' : (encryptionValue == 'WEP' ? 'WEP' : 'nopass');
+      final pwd = wifiPasswordController.text;
+      if (encryptionValue.toLowerCase() == 'none' || enc == 'nopass') {
+        qrData = "WIFI:S:${wifiNameController.text};T:;P:;;";
+      } else {
+        qrData = "WIFI:S:${wifiNameController.text};T:${enc};P:${pwd};;";
+      }
+    }
+
+    await _saveCreatedEntry(type: selectedType, value: qrData);
+    setState(() => isCreated = true);
+  }
+
+  void _showInlineError(String msg) {
+    // kept for unexpected cases; prefer per-field errors above
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: Colors.redAccent,
+    ));
+  }
+
+  // -------------------- Download / Share --------------------
+  Future<void> _downloadQR() async {
+    try {
+      RenderRepaintBoundary boundary =
+      _qrKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      ui.Image image = await boundary.toImage(pixelRatio: 3.0);
+      ByteData? byteData =
+      await image.toByteData(format: ui.ImageByteFormat.png);
+      Uint8List pngBytes = byteData!.buffer.asUint8List();
+
+      final directory = await getApplicationDocumentsDirectory();
+      final file =
+      File('${directory.path}/qr_${DateTime.now().millisecondsSinceEpoch}.png');
+      await file.writeAsBytes(pngBytes);
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("QR saved to ${file.path.split('/').last}"),
+          backgroundColor: SecureScanTheme.accentBlue,
+        ),
+      );
+    } catch (e) {
+      _showInlineError("Error saving file: $e");
+    }
+  }
+
+  Future<void> _shareQR() async {
+    try {
+      RenderRepaintBoundary boundary =
+      _qrKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
+      ui.Image image = await boundary.toImage(pixelRatio: 3.0);
+      ByteData? byteData =
+      await image.toByteData(format: ui.ImageByteFormat.png);
+      Uint8List pngBytes = byteData!.buffer.asUint8List();
+
+      final tempDir = await getTemporaryDirectory();
+      final file = await File('${tempDir.path}/shared_qr.png').create();
+      await file.writeAsBytes(pngBytes);
+      await Share.shareXFiles([XFile(file.path)], text: "My generated QR Code");
+    } catch (e) {
+      _showInlineError("Error sharing QR: $e");
+    }
+  }
+
+  @override
+  void dispose() {
+    nameController.dispose();
+    phoneController.dispose();
+    emailController.dispose();
+    companyController.dispose();
+    designationController.dispose();
+    addressController.dispose();
+    urlNameController.dispose();
+    urlLinkController.dispose();
+    wifiNameController.dispose();
+    wifiPasswordController.dispose();
+    super.dispose();
+  }
+
+  // -------------------- UI --------------------
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final textTheme = theme.textTheme;
+    final colorScheme = theme.colorScheme;
+
+    return Scaffold(
+      backgroundColor: colorScheme.background,
+      appBar: AppBar(
+        backgroundColor: colorScheme.background,
+        elevation: 0,
+        leading: IconButton(
+          icon: Icon(Icons.arrow_back_ios_new, color: colorScheme.onBackground),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: Text(
+          "Create QR Code",
+          style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        centerTitle: true,
+        actions: [
+          // show contact picker icon only when Contact type is selected
+          if (selectedType == 'Contact')
+            IconButton(
+              tooltip: 'Pick contact',
+              icon: const Icon(Icons.contact_page_outlined),
+              onPressed: _pickContactFromDevice,
+            ),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+        child: Column(
+          children: [
+            if (!isCreated) _buildInputForm(textTheme, colorScheme)
+            else _buildQRResult(textTheme, colorScheme),
+          ],
+        ),
+      ),
+      bottomNavigationBar: Container(
+        width: double.infinity,
+        height: 70,
+        color: Colors.grey.shade800,
+        alignment: Alignment.center,
+        child: Text(
+          'AD BANNER',
+          style: textTheme.bodyMedium?.copyWith(color: Colors.white),
+        ),
+      ),
+    );
+  }
+
+  // ---------------- UI helper widgets (unchanged logic) ----------------
+
+  Widget _buildInputForm(TextTheme textTheme, ColorScheme colorScheme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text("QR Type", style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          value: selectedType,
+          dropdownColor: colorScheme.surface,
+          icon: Icon(Icons.arrow_drop_down, color: SecureScanTheme.accentBlue),
+          decoration: InputDecoration(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide(color: colorScheme.outlineVariant),
+            ),
+          ),
+          items: [
+            {'name': 'Contact', 'icon': FontAwesomeIcons.addressCard},
+            {'name': 'URL', 'icon': FontAwesomeIcons.globe},
+            {'name': 'Wifi', 'icon': FontAwesomeIcons.wifi},
+          ].map((type) {
+            return DropdownMenuItem<String>(
+              value: type['name'] as String?,
+              child: Row(
+                children: [
+                  Icon(type['icon'] as IconData,
+                      color: SecureScanTheme.accentBlue, size: 16),
+                  const SizedBox(width: 10),
+                  Text(type['name'] as String,
+                      style: textTheme.bodyMedium?.copyWith(
+                          color: SecureScanTheme.accentBlue,
+                          fontWeight: FontWeight.w500)),
+                ],
+              ),
+            );
+          }).toList(),
+          onChanged: (value) => setState(() {
+            selectedType = value!;
+            // clear errors when switching
+            _nameError = _phoneError = _emailError = _urlNameError = _urlLinkError = _wifiNameError = _wifiPasswordError = null;
+
+            // Pre-fill URL scheme if switching to URL and empty
+            if (selectedType == "URL" && urlLinkController.text.trim().isEmpty) {
+              urlLinkController.text = 'https://';
+              urlLinkController.selection = TextSelection.fromPosition(TextPosition(offset: urlLinkController.text.length));
+            }
+          }),
+        ),
+        const SizedBox(height: 24),
+        if (selectedType == "Contact") ...[
+          _buildTextFieldWithError(
+            label: "Name *",
+            controller: nameController,
+            textTheme: textTheme,
+            colorScheme: colorScheme,
+            error: _nameError,
+            keyboard: TextInputType.name,
+          ),
+          _buildTextFieldWithError(
+            label: "Phone Number *",
+            controller: phoneController,
+            textTheme: textTheme,
+            colorScheme: colorScheme,
+            error: _phoneError,
+            keyboard: TextInputType.phone,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(10),
+            ],
+            showTrailingErrorIcon: true,
+            onChanged: (_) => _onContactFieldChanged(),
+            textStyleColor: Colors.black,
+          ),
+          _buildTextFieldWithError(
+            label: "Email *",
+            controller: emailController,
+            textTheme: textTheme,
+            colorScheme: colorScheme,
+            error: _emailError,
+            keyboard: TextInputType.emailAddress,
+            showTrailingErrorIcon: true,
+            onChanged: (_) => _onContactFieldChanged(),
+            textStyleColor: Colors.black,
+          ),
+          // optional fields
+          _buildTextField("Company", companyController, textTheme, colorScheme,),
+          _buildTextField("Designation", designationController, textTheme, colorScheme,),
+          _buildTextField("Address", addressController, textTheme, colorScheme, maxLines: 3, ),
+        ] else if (selectedType == "URL") ...[
+          _buildTextFieldWithError(
+            label: "URL Name *",
+            controller: urlNameController,
+            textTheme: textTheme,
+            colorScheme: colorScheme,
+            error: _urlNameError,
+            keyboard: TextInputType.text,
+            onChanged: (_) => _onUrlFieldChanged(),
+            textStyleColor: Colors.black,
+          ),
+          _buildTextFieldWithError(
+            label: "URL Link *",
+            controller: urlLinkController,
+            textTheme: textTheme,
+            colorScheme: colorScheme,
+            error: _urlLinkError,
+            keyboard: TextInputType.url,
+            hint: "https://example.com",
+            onChanged: (_) => _onUrlFieldChanged(),
+            textStyleColor: Colors.black,
+          ),
+        ] else ...[
+          _buildTextFieldWithError(
+            label: "WiFi Name (SSID) *",
+            controller: wifiNameController,
+            textTheme: textTheme,
+            colorScheme: colorScheme,
+            error: _wifiNameError,
+            onChanged: (_) => _onWifiFieldChanged(),
+            textStyleColor: Colors.black,
+          ),
+          const SizedBox(height: 10),
+          // Encryption dropdown
+          Text("Encryption Type *", style: textTheme.labelMedium),
+          const SizedBox(height: 6),
+          DropdownButtonFormField<String>(
+            value: encryptionValue,
+            dropdownColor: colorScheme.surface,
+            decoration: InputDecoration(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            items: ["WPA/WPA2", "WEP", "None"].map((e) {
+              return DropdownMenuItem(value: e, child: Text(e));
+            }).toList(),
+            onChanged: (v) => setState(() {
+              encryptionValue = v ?? 'WPA/WPA2';
+              _onWifiFieldChanged();
+            }),
+          ),
+          const SizedBox(height: 12),
+          // Password with show/hide
+          Text("Password", style: textTheme.labelMedium),
+          const SizedBox(height: 6),
+          TextField(
+            controller: wifiPasswordController,
+            keyboardType: TextInputType.visiblePassword,
+            obscureText: !_wifiPasswordVisible,
+            style: const TextStyle(color: Colors.black),
+            decoration: InputDecoration(
+              hintText: encryptionValue.toLowerCase() == 'none' ? "No password required" : null,
+              suffixIcon: IconButton(
+                icon: Icon(_wifiPasswordVisible ? Icons.visibility : Icons.visibility_off),
+                onPressed: () => setState(() => _wifiPasswordVisible = !_wifiPasswordVisible),
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: colorScheme.outlineVariant),
+              ),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            ),
+            onChanged: (_) => _onWifiFieldChanged(),
+          ),
+          if (_wifiPasswordError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8.0),
+              child: Text(_wifiPasswordError!, style: const TextStyle(color: Colors.redAccent)),
+            ),
+        ],
+        const SizedBox(height: 40),
+        Center(
+          child: ElevatedButton(
+            onPressed: _canCreate ? _generateQRCode : null,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: SecureScanTheme.accentBlue,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+              padding: const EdgeInsets.symmetric(horizontal: 80, vertical: 14),
+            ),
+            child: Text("Create",
+                style: textTheme.bodyLarge
+                    ?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQRResult(TextTheme textTheme, ColorScheme colorScheme) {
+    return Column(
+      children: [
+        RepaintBoundary(
+          key: _qrKey,
+          child: Container(
+            margin: const EdgeInsets.symmetric(vertical: 16),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              border: Border.all(color: SecureScanTheme.accentBlue, width: 2),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: QrImageView(
+              data: qrData,
+              version: QrVersions.auto,
+              size: 180,
+              backgroundColor: Colors.white,
+            ),
+          ),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.verified, color: SecureScanTheme.accentBlue, size: 28),
+            const SizedBox(width: 6),
+            SizedBox(
+              width: MediaQuery.of(context).size.width * 0.7,
+              child: Text(
+                "$selectedType QR Code has been created successfully!",
+                style: textTheme.titleMedium?.copyWith(
+                    color: SecureScanTheme.accentBlue, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 40),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          margin: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: colorScheme.outlineVariant),
+          ),
+          child: _buildDetailsCard(textTheme, colorScheme),
+        ),
+        const SizedBox(height: 60),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _buildActionButton("Download", Icons.download, _downloadQR),
+            const SizedBox(width: 16),
+            _buildActionButton("Share", Icons.share_outlined, _shareQR),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDetailsCard(TextTheme textTheme, ColorScheme colorScheme) {
+    List<Map<String, dynamic>> fields = [];
+    if (selectedType == "Contact") {
+      fields = [
+        {"label": "Name", "value": nameController.text},
+        {"label": "Phone", "value": phoneController.text},
+        {"label": "Email", "value": emailController.text},
+      ];
+      // include optional fields if present
+      if (companyController.text.trim().isNotEmpty) {
+        fields.add({"label": "Company", "value": companyController.text});
+      }
+      if (designationController.text.trim().isNotEmpty) {
+        fields.add({"label": "Designation", "value": designationController.text});
+      }
+      if (addressController.text.trim().isNotEmpty) {
+        fields.add({"label": "Address", "value": addressController.text});
+      }
+    } else if (selectedType == "URL") {
+      fields = [
+        {"label": "Name", "value": urlNameController.text},
+        {"label": "Link", "value": urlLinkController.text},
+      ];
+    } else {
+      fields = [
+        {"label": "WiFi", "value": wifiNameController.text},
+        {"label": "Encryption", "value": encryptionValue},
+      ];
+      if (encryptionValue.toLowerCase() != 'none') {
+        fields.add({"label": "Password", "value": wifiPasswordController.text});
+      }
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: fields
+          .map((f) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(
+          "${f['label']}: ${f['value']}",
+          style: textTheme.bodyMedium?.copyWith(
+              color: colorScheme.onBackground, fontWeight: FontWeight.w500),
+        ),
+      ))
+          .toList(),
+    );
+  }
+
+  Widget _buildActionButton(String text, IconData icon, VoidCallback onPressed) {
+    return ElevatedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, color: Colors.white),
+      label: Text(text,
+          style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: SecureScanTheme.accentBlue,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+        padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 16),
+      ),
+    );
+  }
+
+  Widget _buildTextField(
+      String label,
+      TextEditingController controller,
+      TextTheme textTheme,
+      ColorScheme colorScheme, {
+        TextInputType keyboard = TextInputType.text,
+        bool isPassword = false,
+        String? hint,
+        int maxLines = 1,
+        TextStyle? textStyle,
+      }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 25),
+      child: TextField(
+        controller: controller,
+        keyboardType: keyboard,
+        obscureText: isPassword,
+        maxLines: maxLines,
+        style: textStyle ?? const TextStyle(fontSize: 18, color: Colors.black),
+        decoration: InputDecoration(
+          labelText: label,
+          hintText: hint,
+          labelStyle: textTheme.labelMedium?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+              fontSize: 16
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: SecureScanTheme.accentBlue, width: 1.5),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: colorScheme.outlineVariant),
+          ),
+          contentPadding:
+          const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTextFieldWithError({
+    required String label,
+    required TextEditingController controller,
+    required TextTheme textTheme,
+    required ColorScheme colorScheme,
+    TextInputType keyboard = TextInputType.text,
+    bool isPassword = false,
+    String? hint,
+    int maxLines = 1,
+    String? error,
+    List<TextInputFormatter>? inputFormatters,
+    bool showTrailingErrorIcon = false,
+    ValueChanged<String>? onChanged,
+    Color textStyleColor = Colors.black,
+  }) {
+    final hasError = error != null && error.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: controller,
+            keyboardType: keyboard,
+            obscureText: isPassword,
+            maxLines: maxLines,
+            inputFormatters: inputFormatters,
+            style: TextStyle(fontSize: 18, color: textStyleColor),
+            decoration: InputDecoration(
+              labelText: label,
+              hintText: hint,
+              labelStyle: textTheme.labelMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                  fontSize: 16
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: SecureScanTheme.accentBlue, width: 1.5),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: colorScheme.outlineVariant),
+              ),
+              contentPadding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              suffixIcon: showTrailingErrorIcon && hasError
+                  ? const Icon(Icons.error_outline, color: Colors.redAccent)
+                  : null,
+            ),
+            onChanged: onChanged,
+          ),
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 6),
+              child: Text(error, style: const TextStyle(color: Colors.redAccent, fontSize: 13)),
+            ),
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+}
