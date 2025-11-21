@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:csv/csv.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -13,6 +14,8 @@ import 'package:securescan/widgets/app_drawer.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import '../../../themes.dart';
 import '../../generate/screens/generator_screen.dart';
@@ -39,10 +42,29 @@ class _HistoryScreenState extends State<HistoryScreen> {
   List<Map<String, String>> scannedItems = [];
   List<Map<String, String>> createdItems = [];
 
+  // ---- AdMob banner fields ----
+  BannerAd? _bannerAd;
+  bool _isBannerAdReady = false;
+
+  // Google's test banner id for development
+  static const String _googleTestBannerAdUnitId =
+      'ca-app-pub-3940256099942544/6300978111';
+
+  // Replace with your production ad unit id
+  static const String _productionBannerAdUnitId =
+      'ca-app-pub-4377808055186677/5086843165';
+
+  String get _adUnitId => kDebugMode ? _googleTestBannerAdUnitId : _productionBannerAdUnitId;
+
+  // optional retry attempts
+  int _loadAttempts = 0;
+  static const int _maxLoadAttempts = 3;
+
   @override
   void initState() {
     super.initState();
     _loadAllHistory();
+    _loadBannerAd();
   }
 
   Future<void> _loadAllHistory() async {
@@ -292,6 +314,46 @@ class _HistoryScreenState extends State<HistoryScreen> {
     // Reload UI
     await _loadCreatedHistory();
   }
+
+  // ---- Banner ad loader ----
+  void _loadBannerAd() {
+    _bannerAd?.dispose();
+    _bannerAd = BannerAd(
+      adUnitId: _adUnitId,
+      request: const AdRequest(),
+      size: AdSize.banner,
+      listener: BannerAdListener(
+        onAdLoaded: (ad) {
+          setState(() {
+            _isBannerAdReady = true;
+            _loadAttempts = 0;
+          });
+        },
+        onAdFailedToLoad: (ad, error) {
+          ad.dispose();
+          _isBannerAdReady = false;
+          _loadAttempts += 1;
+          debugPrint('[History] Banner failed to load: $error (attempt $_loadAttempts)');
+          if (_loadAttempts <= _maxLoadAttempts) {
+            final delaySeconds = 1 << (_loadAttempts - 1); // 1,2,4
+            Future.delayed(Duration(seconds: delaySeconds), _loadBannerAd);
+          } else {
+            debugPrint('[History] Banner: giving up after $_loadAttempts attempts.');
+          }
+          setState(() {});
+        },
+      ),
+    );
+
+    _bannerAd!.load();
+  }
+
+  @override
+  void dispose() {
+    _bannerAd?.dispose();
+    super.dispose();
+  }
+
   // ---------- UI ----------
 
   @override
@@ -302,6 +364,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     final List<Map<String, String>> historyItems =
     isScanSelected ? scannedItems : createdItems;
+
+    // Ad height 0 when not ready (so nothing is shown)
+    final adHeight = _isBannerAdReady && _bannerAd != null
+        ? _bannerAd!.size.height.toDouble()
+        : 0.0;
 
     return Scaffold(
       backgroundColor: colorScheme.background,
@@ -324,7 +391,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       ),
 
       // ---------------- Drawer ----------------
-      drawer: AppDrawer(),
+      drawer: const AppDrawer(),
 
       body: Column(
         children: [
@@ -541,15 +608,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ),
           ),
 
-          Container(
+          // ---------- Banner Ad spot: shows nothing until ad is ready ----------
+          SizedBox(
             width: double.infinity,
-            height: 70,
-            color: Colors.grey.shade800, // darker grey for banner look
-            alignment: Alignment.center,
-            child: Text(
-              'AD BANNER',
-              style: textTheme.bodyMedium?.copyWith(color: Colors.white),
-            ),
+            height: adHeight,
+            child: _isBannerAdReady && _bannerAd != null
+                ? Center(
+              child: SizedBox(
+                width: _bannerAd!.size.width.toDouble(),
+                height: _bannerAd!.size.height.toDouble(),
+                child: AdWidget(ad: _bannerAd!),
+              ),
+            )
+                : const SizedBox.shrink(),
           ),
         ],
       ),

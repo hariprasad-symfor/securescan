@@ -15,7 +15,7 @@ void main() async {
 // AdMOB UNIT IDS
 
 // BANNER AD 1
-//
+
 // ca-app-pub-4377808055186677~4699164078
 // ca-app-pub-4377808055186677/6096672505
 
@@ -31,6 +31,3 @@ void main() async {
 
 // ca-app-pub-4377808055186677~4699164078
 // ca-app-pub-4377808055186677/1969725234
-
-
-//

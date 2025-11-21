@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'package:flutter/foundation.dart';
 
 import 'scan_screen_qr.dart'; // for QrResultData model
 
@@ -61,6 +63,15 @@ class QrResultScreen extends StatelessWidget {
   bool get _isGeo => result.kind == 'geo';
   bool get _isJson => result.kind == 'json';
   bool get _isText => result.kind == 'text';
+
+  // Test banner (Google’s recommended test ID)
+  static const String _testBannerId = 'ca-app-pub-3940256099942544/6300978111';
+
+// Replace with YOUR production unit ID
+  static const String _prodBannerId = 'ca-app-pub-4377808055186677/5171383893';
+
+  String get _bannerUnitId =>
+      kDebugMode ? _testBannerId : _prodBannerId;
 
   @override
   Widget build(BuildContext context) {
@@ -716,22 +727,24 @@ class QrResultScreen extends StatelessWidget {
   // -------------------- Ad + image --------------------
 
   Widget _adSpace() {
+    final BannerAd banner = BannerAd(
+      adUnitId: _bannerUnitId,
+      size: AdSize.banner,
+      request: const AdRequest(),
+      listener: BannerAdListener(
+        onAdFailedToLoad: (ad, error) {
+          ad.dispose();
+        },
+      ),
+    );
+
+    banner.load();
+
     return Container(
       width: double.infinity,
-      height: 140,
-      decoration: BoxDecoration(
-        color: Colors.grey.shade400,
-        borderRadius: BorderRadius.circular(12),
-      ),
+      height: banner.size.height.toDouble(),
       alignment: Alignment.center,
-      child: const Text(
-        'Ad Space',
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: 18,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
+      child: AdWidget(ad: banner),
     );
   }
 

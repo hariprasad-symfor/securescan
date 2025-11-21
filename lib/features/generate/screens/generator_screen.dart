@@ -2,6 +2,9 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:typed_data';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_native_contact_picker/flutter_native_contact_picker.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import '../../../themes.dart';
 
 // Adjust this import to match your project structure for QrResultScreen.
@@ -59,6 +63,33 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
   // Contact picker instance
   final FlutterNativeContactPicker _contactPicker = FlutterNativeContactPicker();
 
+  // ---------------- Ads ----------------
+  BannerAd? _bannerAd;
+  bool _isBannerAdReady = false;
+  int _bannerLoadAttempts = 0;
+  static const int _maxBannerLoadAttempts = 3;
+
+  InterstitialAd? _interstitialAd;
+  bool _isInterstitialReady = false;
+  int _interstitialLoadAttempts = 0;
+  static const int _maxInterstitialLoadAttempts = 3;
+
+  // Test and production unit IDs
+  static const String _testBannerAdUnitId =
+      'ca-app-pub-3940256099942544/6300978111';
+  static const String _prodBannerAdUnitId =
+      'ca-app-pub-4377808055186677/5698105305'; // replace with your banner id
+
+  static const String _testInterstitialAdUnitId =
+      'ca-app-pub-3940256099942544/1033173712';
+  static const String _prodInterstitialAdUnitId =
+      'ca-app-pub-4377808055186677/2712849317'; // replace with your interstitial id
+
+  String get _bannerUnitId =>
+      kDebugMode ? _testBannerAdUnitId : _prodBannerAdUnitId;
+  String get _interstitialUnitId =>
+      kDebugMode ? _testInterstitialAdUnitId : _prodInterstitialAdUnitId;
+
   @override
   void initState() {
     super.initState();
@@ -77,6 +108,10 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
       urlLinkController.selection = TextSelection.fromPosition(
           TextPosition(offset: urlLinkController.text.length));
     }
+
+    // Load ads
+    _loadBannerAd();
+    _loadInterstitial();
   }
 
   // -------------------- SharedPreferences helpers --------------------
@@ -297,7 +332,9 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
       }
     }
   }
+
   // -------------------- Generate QR --------------------
+  // NOTE: This function now shows an interstitial (if ready) before revealing the result.
   void _generateQRCode() async {
     // Clear previous errors
     setState(() {
@@ -344,8 +381,61 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
       }
     }
 
+    // Save to created history first (same behaviour as before)
     await _saveCreatedEntry(type: selectedType, value: qrData);
-    setState(() => isCreated = true);
+
+    // Then show interstitial (if available) before revealing result
+    await _showInterstitialThenReveal();
+  }
+
+  Future<void> _showInterstitialThenReveal() async {
+    // If interstitial ready, show it and wait until dismissed (or timeout), then reveal.
+    if (_isInterstitialReady && _interstitialAd != null) {
+      try {
+        final completer = Completer<void>();
+        // Setup a temporary listener for dismissal
+        _interstitialAd!.fullScreenContentCallback = FullScreenContentCallback(
+          onAdShowedFullScreenContent: (ad) {
+            debugPrint('[Ads] interstitial showed');
+          },
+          onAdDismissedFullScreenContent: (ad) {
+            debugPrint('[Ads] interstitial dismissed');
+            ad.dispose();
+            _interstitialAd = null;
+            _isInterstitialReady = false;
+            // preload next one
+            _loadInterstitial();
+            if (!completer.isCompleted) completer.complete();
+          },
+          onAdFailedToShowFullScreenContent: (ad, error) {
+            debugPrint('[Ads] interstitial failed to show: $error');
+            ad.dispose();
+            _interstitialAd = null;
+            _isInterstitialReady = false;
+            _loadInterstitial();
+            if (!completer.isCompleted) completer.complete();
+          },
+        );
+
+        _interstitialAd!.show();
+
+        // safety timeout in case ad never dismisses/callback doesn't fire
+        final timer = Timer(const Duration(seconds: 10), () {
+          if (!completer.isCompleted) completer.complete();
+        });
+
+        await completer.future;
+        timer.cancel();
+      } catch (e) {
+        debugPrint('[Ads] error showing interstitial: $e');
+      }
+    }
+
+    // Reveal the generated QR (same behavior as original)
+    if (!mounted) return;
+    setState(() {
+      isCreated = true;
+    });
   }
 
   void _showInlineError(String msg) {
@@ -412,7 +502,86 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
     urlLinkController.dispose();
     wifiNameController.dispose();
     wifiPasswordController.dispose();
+
+    _bannerAd?.dispose();
+    _interstitialAd?.dispose();
+
     super.dispose();
+  }
+
+  // -------------------- Ad loading --------------------
+
+  void _loadBannerAd() {
+    _bannerAd?.dispose();
+    _bannerAd = BannerAd(
+      adUnitId: _bannerUnitId,
+      request: const AdRequest(),
+      size: AdSize.banner,
+      listener: BannerAdListener(
+        onAdLoaded: (ad) {
+          setState(() {
+            _isBannerAdReady = true;
+            _bannerLoadAttempts = 0;
+          });
+        },
+        onAdFailedToLoad: (ad, error) {
+          ad.dispose();
+          _isBannerAdReady = false;
+          _bannerLoadAttempts += 1;
+          debugPrint('[Ads] Banner failed to load: $error (attempt $_bannerLoadAttempts)');
+          if (_bannerLoadAttempts <= _maxBannerLoadAttempts) {
+            final delaySeconds = 1 << (_bannerLoadAttempts - 1);
+            Future.delayed(Duration(seconds: delaySeconds), _loadBannerAd);
+          }
+        },
+      ),
+    );
+    _bannerAd!.load();
+  }
+
+  void _loadInterstitial() {
+    _interstitialAd?.dispose();
+    _interstitialAd = null;
+    _isInterstitialReady = false;
+
+    InterstitialAd.load(
+      adUnitId: _interstitialUnitId,
+      request: const AdRequest(),
+      adLoadCallback: InterstitialAdLoadCallback(
+        onAdLoaded: (InterstitialAd ad) {
+          _interstitialLoadAttempts = 0;
+          _interstitialAd = ad;
+          _isInterstitialReady = true;
+
+          // set a basic fullscreen callback to reload next ad when dismissed
+          _interstitialAd!.fullScreenContentCallback = FullScreenContentCallback(
+            onAdShowedFullScreenContent: (ad) => debugPrint('[Ads] Interstitial shown.'),
+            onAdDismissedFullScreenContent: (ad) {
+              ad.dispose();
+              _interstitialAd = null;
+              _isInterstitialReady = false;
+              _loadInterstitial();
+            },
+            onAdFailedToShowFullScreenContent: (ad, error) {
+              debugPrint('[Ads] Interstitial failed to show: $error');
+              ad.dispose();
+              _interstitialAd = null;
+              _isInterstitialReady = false;
+              _loadInterstitial();
+            },
+          );
+        },
+        onAdFailedToLoad: (LoadAdError error) {
+          _interstitialLoadAttempts += 1;
+          _isInterstitialReady = false;
+          debugPrint('[Ads] Interstitial failed to load: $error (attempt $_interstitialLoadAttempts)');
+          if (_interstitialLoadAttempts <= _maxInterstitialLoadAttempts) {
+            final backoff = Duration(seconds: 1 << (_interstitialLoadAttempts - 1));
+            Future.delayed(backoff, _loadInterstitial);
+          }
+        },
+      ),
+    );
   }
 
   // -------------------- UI --------------------
@@ -421,6 +590,8 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
     final theme = Theme.of(context);
     final textTheme = theme.textTheme;
     final colorScheme = theme.colorScheme;
+
+    final adHeight = _isBannerAdReady && _bannerAd != null ? _bannerAd!.size.height.toDouble() : 0.0;
 
     return Scaffold(
       backgroundColor: colorScheme.background,
@@ -452,19 +623,24 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
           children: [
             if (!isCreated) _buildInputForm(textTheme, colorScheme)
             else _buildQRResult(textTheme, colorScheme),
+            // add bottom padding so content isn't hidden by banner
+            SizedBox(height: adHeight + 12),
           ],
         ),
       ),
-      bottomNavigationBar: Container(
+      bottomNavigationBar: adHeight > 0 && _bannerAd != null
+          ? SizedBox(
         width: double.infinity,
-        height: 70,
-        color: Colors.grey.shade800,
-        alignment: Alignment.center,
-        child: Text(
-          'AD BANNER',
-          style: textTheme.bodyMedium?.copyWith(color: Colors.white),
+        height: adHeight,
+        child: Center(
+          child: SizedBox(
+            width: _bannerAd!.size.width.toDouble(),
+            height: _bannerAd!.size.height.toDouble(),
+            child: AdWidget(ad: _bannerAd!),
+          ),
         ),
-      ),
+      )
+          : const SizedBox.shrink(),
     );
   }
 

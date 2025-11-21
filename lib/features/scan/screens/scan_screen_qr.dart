@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -15,6 +16,8 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:native_device_orientation/native_device_orientation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 import 'package:securescan/features/scan/screens/qr_result_screen.dart';
 import 'package:securescan/widgets/app_drawer.dart';
@@ -121,6 +124,40 @@ class _ScanScreenQRState extends State<ScanScreenQR>
   late final AnimationController _sweepController;
   late final Animation<double> _sweep;
 
+  // --------- Interstitial Ad Fields ----------
+  InterstitialAd? _interstitialAd;
+  bool _isInterstitialReady = false;
+  int _interstitialLoadAttempts = 0;
+  static const int _maxInterstitialLoadAttempts = 3;
+
+  // Test interstitial provided by Google
+  static const String _googleTestInterstitialAdUnitId =
+      'ca-app-pub-3940256099942544/1033173712';
+
+  // Replace with your production interstitial unit id for release
+  static const String _productionInterstitialAdUnitId =
+      'ca-app-pub-4377808055186677/1969725234';
+
+  String get _interstitialAdUnitId =>
+      kDebugMode ? _googleTestInterstitialAdUnitId : _productionInterstitialAdUnitId;
+
+  // --------- Banner Ad Fields ----------
+  BannerAd? _bannerAd;
+  bool _isBannerAdReady = false;
+  int _bannerLoadAttempts = 0;
+  static const int _maxBannerLoadAttempts = 3;
+
+  // Test banner provided by Google
+  static const String _googleTestBannerAdUnitId =
+      'ca-app-pub-3940256099942544/6300978111';
+
+  // Replace with your production banner id
+  static const String _productionBannerAdUnitId =
+      'ca-app-pub-4377808055186677/6096672505';
+
+  String get _bannerAdUnitId =>
+      kDebugMode ? _googleTestBannerAdUnitId : _productionBannerAdUnitId;
+
   @override
   void initState() {
     super.initState();
@@ -133,6 +170,10 @@ class _ScanScreenQRState extends State<ScanScreenQR>
       duration: const Duration(milliseconds: 2200),
     )..repeat(reverse: true);
     _sweep = CurvedAnimation(parent: _sweepController, curve: Curves.easeInOut);
+
+    // load ads
+    _loadInterstitial();
+    _loadBannerAd();
   }
 
   @override
@@ -140,11 +181,171 @@ class _ScanScreenQRState extends State<ScanScreenQR>
     _sweepController.dispose();
     _cameraController.dispose();
 
+    _interstitialAd?.dispose();
+    _bannerAd?.dispose();
+
     SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
     ]);
 
     super.dispose();
+  }
+
+  // -------------------- Interstitial handling --------------------
+
+  void _loadInterstitial() {
+    // dispose previous if any
+    _interstitialAd?.dispose();
+    _interstitialAd = null;
+    _isInterstitialReady = false;
+
+    InterstitialAd.load(
+      adUnitId: _interstitialAdUnitId,
+      request: const AdRequest(),
+      adLoadCallback: InterstitialAdLoadCallback(
+        onAdLoaded: (InterstitialAd ad) {
+          _interstitialLoadAttempts = 0;
+          _interstitialAd = ad;
+          _isInterstitialReady = true;
+
+          // set full screen content callbacks
+          _interstitialAd!.fullScreenContentCallback = FullScreenContentCallback(
+            onAdShowedFullScreenContent: (ad) => debugPrint('[Ads] Interstitial shown.'),
+            onAdDismissedFullScreenContent: (ad) {
+              debugPrint('[Ads] Interstitial dismissed.');
+              // dispose and preload next
+              ad.dispose();
+              _interstitialAd = null;
+              _isInterstitialReady = false;
+              _loadInterstitial();
+            },
+            onAdFailedToShowFullScreenContent: (ad, error) {
+              debugPrint('[Ads] Interstitial failed to show: $error');
+              ad.dispose();
+              _interstitialAd = null;
+              _isInterstitialReady = false;
+              _loadInterstitial();
+            },
+          );
+
+          debugPrint('[Ads] Interstitial loaded.');
+        },
+        onAdFailedToLoad: (LoadAdError error) {
+          _interstitialLoadAttempts += 1;
+          _isInterstitialReady = false;
+          debugPrint('[Ads] Interstitial failed to load: $error (attempt $_interstitialLoadAttempts)');
+          if (_interstitialLoadAttempts <= _maxInterstitialLoadAttempts) {
+            final backoff = Duration(seconds: 1 << (_interstitialLoadAttempts - 1));
+            Future.delayed(backoff, _loadInterstitial);
+          } else {
+            debugPrint('[Ads] Interstitial: giving up after $_interstitialLoadAttempts attempts.');
+          }
+        },
+      ),
+    );
+  }
+
+  Future<void> _showInterstitialThenNavigate(QrResultData result) async {
+    if (_isInterstitialReady && _interstitialAd != null) {
+      try {
+        _interstitialAd!.show();
+
+        // Wait for dismissal (poll for _isInterstitialReady becoming false and ad being null)
+        final completer = Completer<void>();
+        final timeout = Timer(const Duration(seconds: 10), () {
+          if (!completer.isCompleted) completer.complete();
+        });
+
+        Timer.periodic(const Duration(milliseconds: 300), (timer) {
+          if (!mounted) {
+            if (!completer.isCompleted) completer.complete();
+            timer.cancel();
+            return;
+          }
+          if (!_isInterstitialReady && _interstitialAd == null) {
+            if (!completer.isCompleted) completer.complete();
+            timer.cancel();
+          }
+        });
+
+        await completer.future;
+        timeout.cancel();
+
+        if (!mounted) return;
+        Navigator.of(context)
+            .push(
+          MaterialPageRoute(
+            builder: (_) => QrResultScreen(result: result),
+          ),
+        )
+            .then((_) async {
+          // When coming back, resume scanning
+          _lastScanned = null;
+          _lastImageBytes = null;
+          await _cameraController.start();
+        });
+      } catch (e) {
+        debugPrint('[Ads] Error showing interstitial: $e — navigating immediately.');
+        if (!mounted) return;
+        Navigator.of(context)
+            .push(
+          MaterialPageRoute(
+            builder: (_) => QrResultScreen(result: result),
+          ),
+        )
+            .then((_) async {
+          _lastScanned = null;
+          _lastImageBytes = null;
+          await _cameraController.start();
+        });
+      }
+    } else {
+      // No interstitial ready — fall back to immediate navigation
+      if (!mounted) return;
+      Navigator.of(context)
+          .push(
+        MaterialPageRoute(
+          builder: (_) => QrResultScreen(result: result),
+        ),
+      )
+          .then((_) async {
+        _lastScanned = null;
+        _lastImageBytes = null;
+        await _cameraController.start();
+      });
+    }
+  }
+
+  // -------------------- Banner handling --------------------
+
+  void _loadBannerAd() {
+    _bannerAd?.dispose();
+    _bannerAd = BannerAd(
+      adUnitId: _bannerAdUnitId,
+      request: const AdRequest(),
+      size: AdSize.banner,
+      listener: BannerAdListener(
+        onAdLoaded: (Ad ad) {
+          setState(() {
+            _isBannerAdReady = true;
+            _bannerLoadAttempts = 0;
+          });
+          debugPrint('[Ads] Banner loaded.');
+        },
+        onAdFailedToLoad: (Ad ad, LoadAdError error) {
+          ad.dispose();
+          _isBannerAdReady = false;
+          _bannerLoadAttempts += 1;
+          debugPrint('[Ads] Banner failed to load: $error (attempt $_bannerLoadAttempts)');
+          if (_bannerLoadAttempts <= _maxBannerLoadAttempts) {
+            final delaySeconds = 1 << (_bannerLoadAttempts - 1);
+            Future.delayed(Duration(seconds: delaySeconds), _loadBannerAd);
+          }
+        },
+      ),
+    );
+
+    _bannerAd!.load();
   }
 
   // -------------------- Detect & handle --------------------
@@ -202,7 +403,7 @@ class _ScanScreenQRState extends State<ScanScreenQR>
 
     setState(() => _isProcessing = false);
 
-    // Navigate to result screen
+    // Prepare result
     final result = QrResultData(
       raw: payload.raw,
       kind: payload.kind.name,
@@ -212,20 +413,8 @@ class _ScanScreenQRState extends State<ScanScreenQR>
       timestamp: payload.ts,
     );
 
-    if (!mounted) return;
-
-    Navigator.of(context)
-        .push(
-      MaterialPageRoute(
-        builder: (_) => QrResultScreen(result: result),
-      ),
-    )
-        .then((_) async {
-      // When coming back, resume scanning
-      _lastScanned = null;
-      _lastImageBytes = null;
-      await _cameraController.start();
-    });
+    // --- NEW: show interstitial (if ready) and then navigate ---
+    await _showInterstitialThenNavigate(result);
   }
 
   // Scan from gallery
@@ -465,6 +654,11 @@ class _ScanScreenQRState extends State<ScanScreenQR>
     final bool canZoomOut = _zoom > 1.0 + 0.001;
     final bool canZoomIn = _zoom < 4.0 - 0.001;
 
+    // compute banner height (if ready) to avoid overlaps (approx + margin)
+    final double adHeight = _isBannerAdReady && _bannerAd != null
+        ? _bannerAd!.size.height.toDouble() + 12
+        : 0.0;
+
     return Scaffold(
       backgroundColor: Colors.black,
       drawer: const AppDrawer(),
@@ -615,21 +809,21 @@ class _ScanScreenQRState extends State<ScanScreenQR>
             ),
           ),
 
-          // Hint text
+          // Hint text (lifted up by banner height to avoid overlap)
           Positioned(
             left: 0,
             right: 0,
-            bottom: 140,
+            bottom: 140 + (adHeight > 0 ? adHeight - 12 : 0),
             child: const _HintBubble(
               text: 'Point camera at a code to scan',
             ),
           ),
 
-          // Zoom slider
+          // Zoom slider (also lifted)
           Positioned(
             left: 16,
             right: 16,
-            bottom: 80,
+            bottom: 80 + (adHeight > 0 ? adHeight - 12 : 0),
             child: Row(
               children: [
                 Icon(
@@ -650,12 +844,12 @@ class _ScanScreenQRState extends State<ScanScreenQR>
                       min: 1.0,
                       max: 4.0,
                       value: _zoom,
-                        onChanged: (value) {
-                          setState(() {
-                            _zoom = value;
-                          });
-                          _applyZoom();
-                        },
+                      onChanged: (value) {
+                        setState(() {
+                          _zoom = value;
+                        });
+                        _applyZoom();
+                      },
                     ),
                   ),
                 ),
@@ -668,32 +862,32 @@ class _ScanScreenQRState extends State<ScanScreenQR>
             ),
           ),
 
-          // Banner Ad at bottom
+          // Banner Ad at bottom (shows only when loaded)
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
-            child: Container(
-              height: 64,
+            child: _isBannerAdReady && _bannerAd != null
+                ? Container(
               margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              padding:
-              const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
               decoration: BoxDecoration(
-                color: Colors.black54,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Center(
-                child: Text(
-                  'Ad Space',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    letterSpacing: 0.4,
-                    fontWeight: FontWeight.w600,
+              child: SafeArea(
+                top: false,
+                child: SizedBox(
+                  height: _bannerAd!.size.height.toDouble(),
+                  child: Center(
+                    child: SizedBox(
+                      width: _bannerAd!.size.width.toDouble(),
+                      height: _bannerAd!.size.height.toDouble(),
+                      child: AdWidget(ad: _bannerAd!),
+                    ),
                   ),
                 ),
               ),
-            ),
+            )
+                : const SizedBox.shrink(),
           ),
         ],
       ),
