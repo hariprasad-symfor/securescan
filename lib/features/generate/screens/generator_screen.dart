@@ -12,6 +12,7 @@ import 'package:flutter_native_contact_picker/model/contact.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:securescan/widgets/app_drawer.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_native_contact_picker/flutter_native_contact_picker.dart';
@@ -21,15 +22,101 @@ import '../../../themes.dart';
 // Adjust this import to match your project structure for QrResultScreen.
 import 'package:securescan/features/scan/screens/qr_result_screen.dart';
 
+class CreateQRScreen extends StatelessWidget {
+  final List<Map<String, dynamic>> items = [
+    {'icon': Icons.content_paste, 'title': 'Content from clipboard'},
+    {'icon': Icons.link, 'title': 'URL'},
+    {'icon': Icons.text_fields, 'title': 'Text'},
+    {'icon': Icons.person_outline, 'title': 'Contact'},
+    {'icon': Icons.email_outlined, 'title': 'Email'},
+    {'icon': Icons.phone_outlined, 'title': 'Phone'},
+    {'icon': Icons.wifi, 'title': 'Wifi'}
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final textTheme = theme.textTheme;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text("Create", style: textTheme.titleLarge),
+        centerTitle: true,
+        backgroundColor: theme.appBarTheme.backgroundColor,
+        iconTheme: theme.appBarTheme.iconTheme,
+      ),
+      drawer: const AppDrawer(),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            color: colorScheme.surfaceVariant ?? colorScheme.surface,
+            child: Text(
+              "Create QR",
+              style: textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant ?? colorScheme.onSurface,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+
+          // List
+          Expanded(
+            child: ListView.separated(
+              itemCount: items.length,
+              separatorBuilder: (_, __) => Divider(height: 1, color: colorScheme.outline),
+              itemBuilder: (context, index) {
+                return ListTile(
+                  leading: Icon(
+                    items[index]['icon'],
+                    size: 26,
+                    color: colorScheme.primary,
+                  ),
+                  title: Text(
+                    items[index]['title'],
+                    style: textTheme.bodyLarge?.copyWith(
+                      color: colorScheme.onBackground,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  trailing: Icon(Icons.chevron_right, color: colorScheme.onSurface),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => (CreateQRCodePage(
+                          selectedType: items[index]['title'],
+                        )),
+                      ),
+                    );
+                  },
+                  tileColor: colorScheme.surface,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                );
+              },
+            ),
+          ),
+          Divider(color: colorScheme.outline),
+        ],
+      ),
+    );
+  }
+}
+
 class CreateQRCodePage extends StatefulWidget {
-  const CreateQRCodePage({super.key});
+  String selectedType;
+  CreateQRCodePage({super.key, required this.selectedType});
 
   @override
   State<CreateQRCodePage> createState() => _CreateQRCodePageState();
 }
 
 class _CreateQRCodePageState extends State<CreateQRCodePage> {
-  String selectedType = "Contact";
+  late String selectedType = widget.selectedType;
   bool isCreated = false;
   String qrData = "";
 
@@ -255,8 +342,10 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
       return _validateContact(setStateErrors: false);
     } else if (selectedType == "URL") {
       return _validateUrl(setStateErrors: false);
-    } else {
+    } else if (selectedType == "Wifi") {
       return _validateWifi(setStateErrors: false);
+    } else {
+      return true;
     }
   }
 
@@ -347,7 +436,7 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
       _wifiPasswordError = null;
     });
 
-    if (selectedType == "Contact") {
+    if (selectedType == "Contact" || selectedType == 'Phone') {
       final ok = _validateContact();
       if (!ok) return;
 
@@ -379,6 +468,21 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
       } else {
         qrData = "WIFI:S:${wifiNameController.text};T:${enc};P:${pwd};;";
       }
+    }
+    else if (selectedType == "Email") {
+      if (emailController.text.isEmpty) {
+        // _showError("Email cannot be empty.");
+        return;
+      }
+      qrData = "mailto:${emailController.text}";
+    }
+
+    else if (selectedType == "Text" || selectedType == "Content from clipboard") {
+      if (designationController.text.isEmpty) {
+        // _showError("Please enter text.");
+        return;
+      }
+      qrData = designationController.text;
     }
 
     // Save to created history first (same behaviour as before)
@@ -612,7 +716,7 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
           if (selectedType == 'Contact')
             IconButton(
               tooltip: 'Pick contact',
-              icon: const Icon(Icons.contact_page_outlined),
+              icon: Icon(Icons.contact_page_outlined, color: colorScheme.onBackground),
               onPressed: _pickContactFromDevice,
             ),
         ],
@@ -644,7 +748,7 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
     );
   }
 
-  // ---------------- UI helper widgets (unchanged logic) ----------------
+  // ---------------- UI helper widgets (unchanged logic, theme aware) ----------------
 
   Widget _buildInputForm(TextTheme textTheme, ColorScheme colorScheme) {
     return Column(
@@ -652,49 +756,11 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
       children: [
         Text("QR Type", style: textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
-        DropdownButtonFormField<String>(
-          value: selectedType,
-          dropdownColor: colorScheme.surface,
-          icon: Icon(Icons.arrow_drop_down, color: SecureScanTheme.accentBlue),
-          decoration: InputDecoration(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10),
-              borderSide: BorderSide(color: colorScheme.outlineVariant),
-            ),
-          ),
-          items: [
-            {'name': 'Contact', 'icon': FontAwesomeIcons.addressCard},
-            {'name': 'URL', 'icon': FontAwesomeIcons.globe},
-            {'name': 'Wifi', 'icon': FontAwesomeIcons.wifi},
-          ].map((type) {
-            return DropdownMenuItem<String>(
-              value: type['name'] as String?,
-              child: Row(
-                children: [
-                  Icon(type['icon'] as IconData,
-                      color: SecureScanTheme.accentBlue, size: 16),
-                  const SizedBox(width: 10),
-                  Text(type['name'] as String,
-                      style: textTheme.bodyMedium?.copyWith(
-                          color: SecureScanTheme.accentBlue,
-                          fontWeight: FontWeight.w500)),
-                ],
-              ),
-            );
-          }).toList(),
-          onChanged: (value) => setState(() {
-            selectedType = value!;
-            // clear errors when switching
-            _nameError = _phoneError = _emailError = _urlNameError = _urlLinkError = _wifiNameError = _wifiPasswordError = null;
-
-            // Pre-fill URL scheme if switching to URL and empty
-            if (selectedType == "URL" && urlLinkController.text.trim().isEmpty) {
-              urlLinkController.text = 'https://';
-              urlLinkController.selection = TextSelection.fromPosition(TextPosition(offset: urlLinkController.text.length));
-            }
-          }),
+        Padding(
+            padding: const EdgeInsets.only(bottom: 18),
+            child: Text(selectedType, style: textTheme.bodyLarge?.copyWith(color: colorScheme.onBackground))
         ),
+
         const SizedBox(height: 24),
         if (selectedType == "Contact") ...[
           _buildTextFieldWithError(
@@ -718,7 +784,7 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
             ],
             showTrailingErrorIcon: true,
             onChanged: (_) => _onContactFieldChanged(),
-            textStyleColor: Colors.black,
+            textStyleColor: colorScheme.onBackground,
           ),
           _buildTextFieldWithError(
             label: "Email *",
@@ -729,92 +795,124 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
             keyboard: TextInputType.emailAddress,
             showTrailingErrorIcon: true,
             onChanged: (_) => _onContactFieldChanged(),
-            textStyleColor: Colors.black,
+            textStyleColor: colorScheme.onBackground,
           ),
           // optional fields
           _buildTextField("Company", companyController, textTheme, colorScheme,),
           _buildTextField("Designation", designationController, textTheme, colorScheme,),
           _buildTextField("Address", addressController, textTheme, colorScheme, maxLines: 3, ),
-        ] else if (selectedType == "URL") ...[
-          _buildTextFieldWithError(
-            label: "URL Name *",
-            controller: urlNameController,
-            textTheme: textTheme,
-            colorScheme: colorScheme,
-            error: _urlNameError,
-            keyboard: TextInputType.text,
-            onChanged: (_) => _onUrlFieldChanged(),
-            textStyleColor: Colors.black,
+        ]
+        else if (selectedType == "Email")...[
+          _buildTextField(
+            "Email *",
+            emailController,textTheme, colorScheme,
+            keyboard: TextInputType.emailAddress,
           ),
-          _buildTextFieldWithError(
-            label: "URL Link *",
-            controller: urlLinkController,
-            textTheme: textTheme,
-            colorScheme: colorScheme,
-            error: _urlLinkError,
-            keyboard: TextInputType.url,
-            hint: "https://example.com",
-            onChanged: (_) => _onUrlFieldChanged(),
-            textStyleColor: Colors.black,
-          ),
-        ] else ...[
-          _buildTextFieldWithError(
-            label: "WiFi Name (SSID) *",
-            controller: wifiNameController,
-            textTheme: textTheme,
-            colorScheme: colorScheme,
-            error: _wifiNameError,
-            onChanged: (_) => _onWifiFieldChanged(),
-            textStyleColor: Colors.black,
-          ),
-          const SizedBox(height: 10),
-          // Encryption dropdown
-          Text("Encryption Type *", style: textTheme.labelMedium),
-          const SizedBox(height: 6),
-          DropdownButtonFormField<String>(
-            value: encryptionValue,
-            dropdownColor: colorScheme.surface,
-            decoration: InputDecoration(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-            items: ["WPA/WPA2", "WEP", "None"].map((e) {
-              return DropdownMenuItem(value: e, child: Text(e));
-            }).toList(),
-            onChanged: (v) => setState(() {
-              encryptionValue = v ?? 'WPA/WPA2';
-              _onWifiFieldChanged();
-            }),
-          ),
-          const SizedBox(height: 12),
-          // Password with show/hide
-          Text("Password", style: textTheme.labelMedium),
-          const SizedBox(height: 6),
-          TextField(
-            controller: wifiPasswordController,
-            keyboardType: TextInputType.visiblePassword,
-            obscureText: !_wifiPasswordVisible,
-            style: const TextStyle(color: Colors.black),
-            decoration: InputDecoration(
-              hintText: encryptionValue.toLowerCase() == 'none' ? "No password required" : null,
-              suffixIcon: IconButton(
-                icon: Icon(_wifiPasswordVisible ? Icons.visibility : Icons.visibility_off),
-                onPressed: () => setState(() => _wifiPasswordVisible = !_wifiPasswordVisible),
+        ]
+        else if(selectedType == "Text" || selectedType == "Content from clipboard")...[
+            _buildTextField("Enter Text", designationController, textTheme,colorScheme),
+          ]
+          else if (selectedType == "Phone")...[
+              _buildTextFieldWithError(
+                label: "Phone Number *",
+                controller: phoneController,
+                textTheme: textTheme,
+                colorScheme: colorScheme,
+                error: _phoneError,
+                keyboard: TextInputType.phone,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(10),
+                ],
+                showTrailingErrorIcon: true,
+                onChanged: (_) => _onContactFieldChanged(),
+                textStyleColor: colorScheme.onBackground,
               ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: colorScheme.outlineVariant),
-              ),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            ),
-            onChanged: (_) => _onWifiFieldChanged(),
-          ),
-          if (_wifiPasswordError != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8.0),
-              child: Text(_wifiPasswordError!, style: const TextStyle(color: Colors.redAccent)),
-            ),
-        ],
+            ]
+            else if (selectedType == "URL") ...[
+                _buildTextFieldWithError(
+                  label: "URL Name *",
+                  controller: urlNameController,
+                  textTheme: textTheme,
+                  colorScheme: colorScheme,
+                  error: _urlNameError,
+                  keyboard: TextInputType.text,
+                  onChanged: (_) => _onUrlFieldChanged(),
+                  textStyleColor: colorScheme.onBackground,
+                ),
+                _buildTextFieldWithError(
+                  label: "URL Link *",
+                  controller: urlLinkController,
+                  textTheme: textTheme,
+                  colorScheme: colorScheme,
+                  error: _urlLinkError,
+                  keyboard: TextInputType.url,
+                  hint: "https://example.com",
+                  onChanged: (_) => _onUrlFieldChanged(),
+                  textStyleColor: colorScheme.onBackground,
+                ),
+              ] else ...[
+                _buildTextFieldWithError(
+                  label: "WiFi Name (SSID) *",
+                  controller: wifiNameController,
+                  textTheme: textTheme,
+                  colorScheme: colorScheme,
+                  error: _wifiNameError,
+                  onChanged: (_) => _onWifiFieldChanged(),
+                  textStyleColor: colorScheme.onBackground,
+                ),
+                const SizedBox(height: 10),
+                // Encryption dropdown
+                Text("Encryption Type *", style: textTheme.labelMedium),
+                const SizedBox(height: 6),
+                DropdownButtonFormField<String>(
+                  value: encryptionValue,
+                  dropdownColor: colorScheme.surface,
+                  decoration: InputDecoration(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    filled: true,
+                    fillColor: colorScheme.surface,
+                  ),
+                  items: ["WPA/WPA2", "WEP", "None"].map((e) {
+                    return DropdownMenuItem(value: e, child: Text(e, style: TextStyle(color: colorScheme.onSurface)));
+                  }).toList(),
+                  onChanged: (v) => setState(() {
+                    encryptionValue = v ?? 'WPA/WPA2';
+                    _onWifiFieldChanged();
+                  }),
+                ),
+                const SizedBox(height: 12),
+                // Password with show/hide
+                Text("Password", style: textTheme.labelMedium),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: wifiPasswordController,
+                  keyboardType: TextInputType.visiblePassword,
+                  obscureText: !_wifiPasswordVisible,
+                  style: TextStyle(color: colorScheme.onBackground),
+                  decoration: InputDecoration(
+                    hintText: encryptionValue.toLowerCase() == 'none' ? "No password required" : null,
+                    suffixIcon: IconButton(
+                      icon: Icon(_wifiPasswordVisible ? Icons.visibility : Icons.visibility_off, color: colorScheme.onSurface),
+                      onPressed: () => setState(() => _wifiPasswordVisible = !_wifiPasswordVisible),
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: colorScheme.outline),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    filled: true,
+                    fillColor: colorScheme.surface,
+                  ),
+                  onChanged: (_) => _onWifiFieldChanged(),
+                ),
+                if (_wifiPasswordError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8.0),
+                    child: Text(_wifiPasswordError!, style: TextStyle(color: Colors.redAccent)),
+                  ),
+              ],
         const SizedBox(height: 40),
         Center(
           child: ElevatedButton(
@@ -844,11 +942,13 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
             decoration: BoxDecoration(
               border: Border.all(color: SecureScanTheme.accentBlue, width: 2),
               borderRadius: BorderRadius.circular(10),
+              color: colorScheme.surface,
             ),
             child: QrImageView(
               data: qrData,
               version: QrVersions.auto,
               size: 180,
+              // Keep QR background white to ensure readability even in dark mode
               backgroundColor: Colors.white,
             ),
           ),
@@ -876,7 +976,7 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
           decoration: BoxDecoration(
             color: colorScheme.surface,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: colorScheme.outlineVariant),
+            border: Border.all(color: colorScheme.outline),
           ),
           child: _buildDetailsCard(textTheme, colorScheme),
         ),
@@ -915,6 +1015,18 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
       fields = [
         {"label": "Name", "value": urlNameController.text},
         {"label": "Link", "value": urlLinkController.text},
+      ];
+    } else if (selectedType == "Phone") {
+      fields = [
+        {"label": "Phone", "value": phoneController.text},
+      ];
+    } else if (selectedType == "Email") {
+      fields = [
+        {"label": "Email", "value": emailController.text},
+      ];
+    } else if (selectedType == "Text" || selectedType == "Content from clipboard") {
+      fields = [
+        {"label": "Type Name", "value": designationController.text},
       ];
     } else {
       fields = [
@@ -972,12 +1084,12 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
         keyboardType: keyboard,
         obscureText: isPassword,
         maxLines: maxLines,
-        style: textStyle ?? const TextStyle(fontSize: 18, color: Colors.black),
+        style: textStyle ?? TextStyle(fontSize: 18, color: colorScheme.onBackground),
         decoration: InputDecoration(
           labelText: label,
           hintText: hint,
           labelStyle: textTheme.labelMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
+              color: colorScheme.onSurfaceVariant ?? colorScheme.onSurface,
               fontSize: 16
           ),
           focusedBorder: OutlineInputBorder(
@@ -986,10 +1098,12 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide(color: colorScheme.outlineVariant),
+            borderSide: BorderSide(color: colorScheme.outline),
           ),
           contentPadding:
           const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          filled: true,
+          fillColor: colorScheme.surface,
         ),
       ),
     );
@@ -1022,12 +1136,12 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
             obscureText: isPassword,
             maxLines: maxLines,
             inputFormatters: inputFormatters,
-            style: TextStyle(fontSize: 18, color: textStyleColor),
+            style: TextStyle(fontSize: 18, color: colorStyleOrDefault(textStyleColor, Theme.of(context).colorScheme.onBackground)),
             decoration: InputDecoration(
               labelText: label,
               hintText: hint,
               labelStyle: textTheme.labelMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
+                  color: colorScheme.onSurfaceVariant ?? colorScheme.onSurface,
                   fontSize: 16
               ),
               focusedBorder: OutlineInputBorder(
@@ -1036,13 +1150,15 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(color: colorScheme.outlineVariant),
+                borderSide: BorderSide(color: colorScheme.outline),
               ),
               contentPadding:
               const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               suffixIcon: showTrailingErrorIcon && hasError
                   ? const Icon(Icons.error_outline, color: Colors.redAccent)
                   : null,
+              filled: true,
+              fillColor: colorScheme.surface,
             ),
             onChanged: onChanged,
           ),
@@ -1055,5 +1171,12 @@ class _CreateQRCodePageState extends State<CreateQRCodePage> {
         ],
       ),
     );
+  }
+
+  // small helper to allow optional color param passed as Colors.black in many call sites
+  Color colorStyleOrDefault(Color passed, Color fallback) {
+    // if passed is Colors.black (default) and fallback is light-on-dark, use fallback
+    if (passed == Colors.black) return fallback;
+    return passed;
   }
 }

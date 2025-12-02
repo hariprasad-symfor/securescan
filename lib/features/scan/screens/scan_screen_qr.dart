@@ -2,6 +2,20 @@
 // Auto-detect QR & barcodes, navigate to QrResultScreen on hit,
 // supports zoom slider, pinch-to-zoom, "scan from gallery", drawer,
 // and captures the scanned frame.
+//
+// UPDATED: when a barcode is classified as a product, attempt to fetch
+// product metadata (brand/product_name) using a chain of product
+// lookup services so coverage includes not only foods but general
+// retail products (e.g. notebooks like "Classmate").
+//
+// NOTES:
+// - You should provide a BARCODE_LOOKUP_API_KEY (optional) for best
+//   coverage. If not provided, the code falls back to OpenProductFacts
+//   (community data) and then OpenFoodFacts as a last resort.
+// - Replace placeholder keys with your real keys if you have them.
+// - For quick local debugging there's a sample image path (included by
+//   developer): /mnt/data/WhatsApp Image 2025-11-23 at 22.00.17.jpeg
+//   (this path is included purely as a reference for local testing).
 
 import 'dart:async';
 import 'dart:convert';
@@ -71,13 +85,8 @@ class _Payload {
   final String? symbology;
   final DateTime ts;
 
-  _Payload(
-      this.kind,
-      this.raw, {
-        this.data,
-        this.symbology,
-        DateTime? ts,
-      }) : ts = ts ?? DateTime.now();
+  _Payload(this.kind, this.raw, {this.data, this.symbology, DateTime? ts})
+    : ts = ts ?? DateTime.now();
 
   Map<String, dynamic> toJson() => {
     'kind': kind.name,
@@ -98,6 +107,13 @@ class _ScanScreenQRState extends State<ScanScreenQR>
 
   /// Safe Browsing API key (optional)
   String kSafeBrowsingApiKey = '';
+
+  // Product lookup API keys / configs (set these to your keys if you have them)
+  // Best coverage: BarcodeLookup (https://www.barcodelookup.com/) — requires API key
+  // Fallback: OpenProductFacts / OpenFoodFacts (community datasets)
+  static const String BARCODE_LOOKUP_API_KEY =
+      ''; // <-- set your key here (optional)
+  static const Duration _productLookupTimeout = Duration(seconds: 6);
 
   // Torch + zoom state
   bool _torchOn = false;
@@ -138,8 +154,9 @@ class _ScanScreenQRState extends State<ScanScreenQR>
   static const String _productionInterstitialAdUnitId =
       'ca-app-pub-4377808055186677/1969725234';
 
-  String get _interstitialAdUnitId =>
-      kDebugMode ? _googleTestInterstitialAdUnitId : _productionInterstitialAdUnitId;
+  String get _interstitialAdUnitId => kDebugMode
+      ? _googleTestInterstitialAdUnitId
+      : _productionInterstitialAdUnitId;
 
   // --------- Banner Ad Fields ----------
   BannerAd? _bannerAd;
@@ -157,6 +174,12 @@ class _ScanScreenQRState extends State<ScanScreenQR>
 
   String get _bannerAdUnitId =>
       kDebugMode ? _googleTestBannerAdUnitId : _productionBannerAdUnitId;
+
+  // Developer-provided sample image path (for local debugging)
+  // Developer note: "/mnt/data/WhatsApp Image 2025-11-23 at 22.00.17.jpeg"
+  // (left here so you can test scanning using that file path if needed)
+  static const String devSampleImagePath =
+      '/mnt/data/WhatsApp Image 2025-11-23 at 22.00.17.jpeg';
 
   @override
   void initState() {
@@ -184,9 +207,7 @@ class _ScanScreenQRState extends State<ScanScreenQR>
     _interstitialAd?.dispose();
     _bannerAd?.dispose();
 
-    SystemChrome.setPreferredOrientations([
-      DeviceOrientation.portraitUp,
-    ]);
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
 
     super.dispose();
   }
@@ -209,36 +230,44 @@ class _ScanScreenQRState extends State<ScanScreenQR>
           _isInterstitialReady = true;
 
           // set full screen content callbacks
-          _interstitialAd!.fullScreenContentCallback = FullScreenContentCallback(
-            onAdShowedFullScreenContent: (ad) => debugPrint('[Ads] Interstitial shown.'),
-            onAdDismissedFullScreenContent: (ad) {
-              debugPrint('[Ads] Interstitial dismissed.');
-              // dispose and preload next
-              ad.dispose();
-              _interstitialAd = null;
-              _isInterstitialReady = false;
-              _loadInterstitial();
-            },
-            onAdFailedToShowFullScreenContent: (ad, error) {
-              debugPrint('[Ads] Interstitial failed to show: $error');
-              ad.dispose();
-              _interstitialAd = null;
-              _isInterstitialReady = false;
-              _loadInterstitial();
-            },
-          );
+          _interstitialAd!.fullScreenContentCallback =
+              FullScreenContentCallback(
+                onAdShowedFullScreenContent: (ad) =>
+                    debugPrint('[Ads] Interstitial shown.'),
+                onAdDismissedFullScreenContent: (ad) {
+                  debugPrint('[Ads] Interstitial dismissed.');
+                  // dispose and preload next
+                  ad.dispose();
+                  _interstitialAd = null;
+                  _isInterstitialReady = false;
+                  _loadInterstitial();
+                },
+                onAdFailedToShowFullScreenContent: (ad, error) {
+                  debugPrint('[Ads] Interstitial failed to show: $error');
+                  ad.dispose();
+                  _interstitialAd = null;
+                  _isInterstitialReady = false;
+                  _loadInterstitial();
+                },
+              );
 
           debugPrint('[Ads] Interstitial loaded.');
         },
         onAdFailedToLoad: (LoadAdError error) {
           _interstitialLoadAttempts += 1;
           _isInterstitialReady = false;
-          debugPrint('[Ads] Interstitial failed to load: $error (attempt $_interstitialLoadAttempts)');
+          debugPrint(
+            '[Ads] Interstitial failed to load: $error (attempt $_interstitialLoadAttempts)',
+          );
           if (_interstitialLoadAttempts <= _maxInterstitialLoadAttempts) {
-            final backoff = Duration(seconds: 1 << (_interstitialLoadAttempts - 1));
+            final backoff = Duration(
+              seconds: 1 << (_interstitialLoadAttempts - 1),
+            );
             Future.delayed(backoff, _loadInterstitial);
           } else {
-            debugPrint('[Ads] Interstitial: giving up after $_interstitialLoadAttempts attempts.');
+            debugPrint(
+              '[Ads] Interstitial: giving up after $_interstitialLoadAttempts attempts.',
+            );
           }
         },
       ),
@@ -274,45 +303,41 @@ class _ScanScreenQRState extends State<ScanScreenQR>
         if (!mounted) return;
         Navigator.of(context)
             .push(
-          MaterialPageRoute(
-            builder: (_) => QrResultScreen(result: result),
-          ),
-        )
+              MaterialPageRoute(builder: (_) => QrResultScreen(result: result)),
+            )
             .then((_) async {
-          // When coming back, resume scanning
-          _lastScanned = null;
-          _lastImageBytes = null;
-          await _cameraController.start();
-        });
+              // When coming back, resume scanning
+              _lastScanned = null;
+              _lastImageBytes = null;
+              await _cameraController.start();
+            });
       } catch (e) {
-        debugPrint('[Ads] Error showing interstitial: $e — navigating immediately.');
+        debugPrint(
+          '[Ads] Error showing interstitial: $e — navigating immediately.',
+        );
         if (!mounted) return;
         Navigator.of(context)
             .push(
-          MaterialPageRoute(
-            builder: (_) => QrResultScreen(result: result),
-          ),
-        )
+              MaterialPageRoute(builder: (_) => QrResultScreen(result: result)),
+            )
             .then((_) async {
-          _lastScanned = null;
-          _lastImageBytes = null;
-          await _cameraController.start();
-        });
+              _lastScanned = null;
+              _lastImageBytes = null;
+              await _cameraController.start();
+            });
       }
     } else {
       // No interstitial ready — fall back to immediate navigation
       if (!mounted) return;
       Navigator.of(context)
           .push(
-        MaterialPageRoute(
-          builder: (_) => QrResultScreen(result: result),
-        ),
-      )
+            MaterialPageRoute(builder: (_) => QrResultScreen(result: result)),
+          )
           .then((_) async {
-        _lastScanned = null;
-        _lastImageBytes = null;
-        await _cameraController.start();
-      });
+            _lastScanned = null;
+            _lastImageBytes = null;
+            await _cameraController.start();
+          });
     }
   }
 
@@ -336,7 +361,9 @@ class _ScanScreenQRState extends State<ScanScreenQR>
           ad.dispose();
           _isBannerAdReady = false;
           _bannerLoadAttempts += 1;
-          debugPrint('[Ads] Banner failed to load: $error (attempt $_bannerLoadAttempts)');
+          debugPrint(
+            '[Ads] Banner failed to load: $error (attempt $_bannerLoadAttempts)',
+          );
           if (_bannerLoadAttempts <= _maxBannerLoadAttempts) {
             final delaySeconds = 1 << (_bannerLoadAttempts - 1);
             Future.delayed(Duration(seconds: delaySeconds), _loadBannerAd);
@@ -365,6 +392,110 @@ class _ScanScreenQRState extends State<ScanScreenQR>
     _cameraController.setZoomScale(normalized);
   }
 
+  /// Try multiple product lookup services (in order) to maximize chance of finding
+  /// general retail product metadata (brand / product_name) for the scanned code.
+  ///
+  /// The function will:
+  ///  1) Query BarcodeLookup (if BARCODE_LOOKUP_API_KEY is set) — good commercial coverage
+  ///  2) Query OpenProductFacts (community product registry) — broad non-food coverage in some regions
+  ///  3) Query OpenFoodFacts as a final fallback (mostly food items but useful sometimes)
+  ///
+  /// Returns a map with keys like {'brand': 'BrandName', 'product_name': 'Name'} if found,
+  /// otherwise returns null.
+  Future<Map<String, dynamic>?> _fetchProductInfo(String code) async {
+    // normalize code
+    final normalizedCode = code.trim();
+
+    // 1) BarcodeLookup (commercial) — best coverage for general retail products.
+    if (BARCODE_LOOKUP_API_KEY.isNotEmpty) {
+      try {
+        final uri = Uri.https('api.barcodelookup.com', '/v3/products', {
+          'barcode': normalizedCode,
+          'key': BARCODE_LOOKUP_API_KEY,
+        });
+        final resp = await http.get(uri).timeout(_productLookupTimeout);
+        if (resp.statusCode == 200) {
+          final map = jsonDecode(resp.body) as Map<String, dynamic>;
+          if (map['products'] != null && (map['products'] as List).isNotEmpty) {
+            final p = (map['products'] as List).first as Map<String, dynamic>;
+            final brand = (p['brand'] as String?)?.trim();
+            final title = (p['title'] as String?)?.trim();
+            final manufacturer = (p['manufacturer'] as String?)?.trim();
+            final out = <String, dynamic>{};
+            if (brand != null && brand.isNotEmpty) out['brand'] = brand;
+            if (title != null && title.isNotEmpty) out['product_name'] = title;
+            if (manufacturer != null &&
+                manufacturer.isNotEmpty &&
+                out['brand'] == null) {
+              out['brand'] = manufacturer;
+            }
+            if (out.isNotEmpty) return out;
+          }
+        }
+      } catch (e) {
+        debugPrint('[ProductLookup] BarcodeLookup failed: $e');
+      }
+    }
+
+    // 2) OpenProductFacts (community dataset for generic products)
+    //    (Note: endpoint and dataset coverage can vary by country)
+    try {
+      final uri = Uri.https(
+        'world.openproductfacts.org',
+        '/api/v0/product/$normalizedCode.json',
+      );
+      final resp = await http.get(uri).timeout(_productLookupTimeout);
+      if (resp.statusCode == 200) {
+        final map = jsonDecode(resp.body) as Map<String, dynamic>;
+        if (map['status'] == 1 && map['product'] != null) {
+          final product = map['product'] as Map<String, dynamic>;
+          final brandCandidates = <String>[];
+          if (product['brands'] is String &&
+              (product['brands'] as String).trim().isNotEmpty) {
+            brandCandidates.add((product['brands'] as String).trim());
+          }
+          if (product['brand'] is String &&
+              (product['brand'] as String).trim().isNotEmpty) {
+            brandCandidates.add((product['brand'] as String).trim());
+          }
+          final name = (product['product_name'] as String?)?.trim();
+          final out = <String, dynamic>{};
+          if (brandCandidates.isNotEmpty) out['brand'] = brandCandidates.first;
+          if (name != null && name.isNotEmpty) out['product_name'] = name;
+          if (out.isNotEmpty) return out;
+        }
+      }
+    } catch (e) {
+      debugPrint('[ProductLookup] OpenProductFacts failed: $e');
+    }
+
+    // 3) OpenFoodFacts fallback
+    try {
+      final uri = Uri.https(
+        'world.openfoodfacts.org',
+        '/api/v0/product/$normalizedCode.json',
+      );
+      final resp = await http.get(uri).timeout(_productLookupTimeout);
+      if (resp.statusCode == 200) {
+        final map = jsonDecode(resp.body) as Map<String, dynamic>;
+        if (map['status'] == 1 && map['product'] != null) {
+          final product = map['product'] as Map<String, dynamic>;
+          final brands = (product['brands'] as String?)?.trim();
+          final productName = (product['product_name'] as String?)?.trim();
+          final out = <String, dynamic>{};
+          if (brands != null && brands.isNotEmpty) out['brand'] = brands;
+          if (productName != null && productName.isNotEmpty)
+            out['product_name'] = productName;
+          if (out.isNotEmpty) return out;
+        }
+      }
+    } catch (e) {
+      debugPrint('[ProductLookup] OpenFoodFacts failed: $e');
+    }
+
+    // No useful info found
+    return null;
+  }
 
   Future<void> _handleBarcode(Barcode barcode, Uint8List? imageBytes) async {
     final raw = barcode.rawValue;
@@ -393,27 +524,48 @@ class _ScanScreenQRState extends State<ScanScreenQR>
     await _cameraController.stop();
 
     // Classify payload
-    final payload = _classifyPayload(
-      raw,
-      symbology: barcode.format.name,
-    );
+    final payload = _classifyPayload(raw, symbology: barcode.format.name);
 
     // Save to history
     await _saveScan(payload);
 
+    // If it's a product barcode, attempt to fetch brand/product info
+    Map<String, dynamic>? mergedData;
+    if (payload.data != null)
+      mergedData = Map<String, dynamic>.from(payload.data!);
+    mergedData ??= {};
+
+    if (payload.kind == _PayloadKind.product) {
+      final codeCandidate = mergedData['code']?.toString() ?? payload.raw;
+      final timer = Stopwatch()..start();
+      try {
+        final productInfo = await _fetchProductInfo(codeCandidate);
+        if (productInfo != null) {
+          mergedData.addAll(productInfo);
+        }
+      } catch (e) {
+        debugPrint('[ProductLookup] error: $e');
+      } finally {
+        timer.stop();
+        debugPrint(
+          '[ProductLookup] lookup took ${timer.elapsedMilliseconds}ms for $codeCandidate',
+        );
+      }
+    }
+
     setState(() => _isProcessing = false);
 
-    // Prepare result
+    // Prepare result - include brand/product_name if available in data
     final result = QrResultData(
       raw: payload.raw,
       kind: payload.kind.name,
       format: payload.symbology,
-      data: payload.data,
+      data: mergedData.isNotEmpty ? mergedData : null,
       imageBytes: _lastImageBytes,
       timestamp: payload.ts,
     );
 
-    // --- NEW: show interstitial (if ready) and then navigate ---
+    // --- show interstitial (if ready) and then navigate ---
     await _showInterstitialThenNavigate(result);
   }
 
@@ -447,9 +599,9 @@ class _ScanScreenQRState extends State<ScanScreenQR>
       await _handleBarcode(barcode, frameBytes);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to scan image: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to scan image: $e')));
       }
       setState(() => _isProcessing = false);
     }
@@ -457,8 +609,10 @@ class _ScanScreenQRState extends State<ScanScreenQR>
 
   // -------------------- Classification --------------------
 
-  static final _urlRegex =
-  RegExp(r'^(https?:\/\/)[^\s]+$', caseSensitive: false);
+  static final _urlRegex = RegExp(
+    r'^(https?:\/\/)[^\s]+$',
+    caseSensitive: false,
+  );
   static final _phoneRegex = RegExp(r'^\+?[0-9]{6,15}$');
   static final _geoRegex = RegExp(
     r'^(?:geo:)?\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)(?:,.*)?$',
@@ -478,8 +632,8 @@ class _ScanScreenQRState extends State<ScanScreenQR>
       bool isIsbn = false;
 
       if ((code.length == 13 &&
-          (code.startsWith('978') || code.startsWith('979')) &&
-          RegExp(r'^\d{13}$').hasMatch(code)) ||
+              (code.startsWith('978') || code.startsWith('979')) &&
+              RegExp(r'^\d{13}$').hasMatch(code)) ||
           (code.length == 10 && RegExp(r'^\d{9}[\dX]$').hasMatch(code))) {
         isIsbn = true;
       }
@@ -488,10 +642,7 @@ class _ScanScreenQRState extends State<ScanScreenQR>
         _PayloadKind.product,
         s,
         symbology: symbology,
-        data: {
-          'code': code,
-          'isIsbn': isIsbn,
-        },
+        data: {'code': code, 'isIsbn': isIsbn},
       );
     }
 
@@ -504,11 +655,7 @@ class _ScanScreenQRState extends State<ScanScreenQR>
 
     // Phone
     if (s.startsWith('tel:')) {
-      return _Payload(
-        _PayloadKind.phone,
-        s.substring(4),
-        symbology: symbology,
-      );
+      return _Payload(_PayloadKind.phone, s.substring(4), symbology: symbology);
     }
     if (_phoneRegex.hasMatch(s)) {
       return _Payload(_PayloadKind.phone, s, symbology: symbology);
@@ -620,14 +767,14 @@ class _ScanScreenQRState extends State<ScanScreenQR>
             'MALWARE',
             'SOCIAL_ENGINEERING',
             'UNWANTED_SOFTWARE',
-            'POTENTIALLY_HARMFUL_APPLICATION'
+            'POTENTIALLY_HARMFUL_APPLICATION',
           ],
           'platformTypes': ['ANY_PLATFORM'],
           'threatEntryTypes': ['URL'],
           'threatEntries': [
-            {'url': url}
-          ]
-        }
+            {'url': url},
+          ],
+        },
       };
       final res = await http.post(
         Uri.parse(endpoint),
@@ -669,8 +816,9 @@ class _ScanScreenQRState extends State<ScanScreenQR>
             child: NativeDeviceOrientationReader(
               useSensor: true,
               builder: (context) {
-                final orientation =
-                NativeDeviceOrientationReader.orientation(context);
+                final orientation = NativeDeviceOrientationReader.orientation(
+                  context,
+                );
 
                 int quarterTurns = 0;
                 switch (orientation) {
@@ -697,8 +845,8 @@ class _ScanScreenQRState extends State<ScanScreenQR>
                   },
                   onScaleUpdate: (details) {
                     if (details.pointerCount < 2) return;
-                    final newZoom =
-                    (_baseZoomOnScaleStart * details.scale).clamp(1.0, 4.0);
+                    final newZoom = (_baseZoomOnScaleStart * details.scale)
+                        .clamp(1.0, 4.0);
                     setState(() {
                       _zoom = newZoom;
                     });
@@ -814,9 +962,7 @@ class _ScanScreenQRState extends State<ScanScreenQR>
             left: 0,
             right: 0,
             bottom: 140 + (adHeight > 0 ? adHeight - 12 : 0),
-            child: const _HintBubble(
-              text: 'Point camera at a code to scan',
-            ),
+            child: const _HintBubble(text: 'Point camera at a code to scan'),
           ),
 
           // Zoom slider (also lifted)
@@ -828,7 +974,7 @@ class _ScanScreenQRState extends State<ScanScreenQR>
               children: [
                 Icon(
                   Icons.zoom_out,
-                  color: canZoomOut ? Colors.white : Colors.white38,
+                  color: _zoom > 1.0 ? Colors.white : Colors.white38,
                   size: 20,
                 ),
                 Expanded(
@@ -855,7 +1001,7 @@ class _ScanScreenQRState extends State<ScanScreenQR>
                 ),
                 Icon(
                   Icons.zoom_in,
-                  color: canZoomIn ? Colors.white : Colors.white38,
+                  color: _zoom < 4.0 ? Colors.white : Colors.white38,
                   size: 20,
                 ),
               ],
@@ -869,24 +1015,27 @@ class _ScanScreenQRState extends State<ScanScreenQR>
             bottom: 0,
             child: _isBannerAdReady && _bannerAd != null
                 ? Container(
-              margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: SafeArea(
-                top: false,
-                child: SizedBox(
-                  height: _bannerAd!.size.height.toDouble(),
-                  child: Center(
-                    child: SizedBox(
-                      width: _bannerAd!.size.width.toDouble(),
-                      height: _bannerAd!.size.height.toDouble(),
-                      child: AdWidget(ad: _bannerAd!),
+                    margin: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
                     ),
-                  ),
-                ),
-              ),
-            )
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: SizedBox(
+                        height: _bannerAd!.size.height.toDouble(),
+                        child: Center(
+                          child: SizedBox(
+                            width: _bannerAd!.size.width.toDouble(),
+                            height: _bannerAd!.size.height.toDouble(),
+                            child: AdWidget(ad: _bannerAd!),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
                 : const SizedBox.shrink(),
           ),
         ],

@@ -45,11 +45,13 @@ class _CreatedQrModalScreenState extends State<CreatedQrModalScreen> {
   Future<Uint8List?> _capturePngBytes() async {
     try {
       final boundary =
-      _repaintKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+          _repaintKey.currentContext?.findRenderObject()
+              as RenderRepaintBoundary?;
       if (boundary == null) return null;
       final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-      final ByteData? byteData =
-      await image.toByteData(format: ui.ImageByteFormat.png);
+      final ByteData? byteData = await image.toByteData(
+        format: ui.ImageByteFormat.png,
+      );
       if (byteData == null) return null;
       return byteData.buffer.asUint8List();
     } catch (e) {
@@ -80,16 +82,16 @@ class _CreatedQrModalScreenState extends State<CreatedQrModalScreen> {
       await file.writeAsBytes(bytes);
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Saved to ${file.path}')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Saved to ${file.path}')));
       }
     } catch (e) {
       if (kDebugMode) print('save error: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error saving image: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error saving image: $e')));
       }
     } finally {
       setState(() => _working = false);
@@ -112,16 +114,18 @@ class _CreatedQrModalScreenState extends State<CreatedQrModalScreen> {
 
     try {
       final tempDir = await getTemporaryDirectory();
-      final file = File('${tempDir.path}/qr_share_${DateTime.now().millisecondsSinceEpoch}.png');
+      final file = File(
+        '${tempDir.path}/qr_share_${DateTime.now().millisecondsSinceEpoch}.png',
+      );
       await file.writeAsBytes(bytes);
 
       await Share.shareXFiles([XFile(file.path)], text: '${widget.type} QR');
     } catch (e) {
       if (kDebugMode) print('share error: $e');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error sharing image: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error sharing image: $e')));
       }
     } finally {
       setState(() => _working = false);
@@ -152,7 +156,8 @@ class _CreatedQrModalScreenState extends State<CreatedQrModalScreen> {
         final lines = p.split(RegExp(r'\r?\n'));
         for (final l in lines) {
           final line = l.trim();
-          if (line.toUpperCase().startsWith('FN:') || line.toUpperCase().startsWith('N:')) {
+          if (line.toUpperCase().startsWith('FN:') ||
+              line.toUpperCase().startsWith('N:')) {
             final idx = line.indexOf(':');
             if (idx >= 0) out['name'] = line.substring(idx + 1);
           } else if (line.toUpperCase().startsWith('TEL')) {
@@ -162,10 +167,16 @@ class _CreatedQrModalScreenState extends State<CreatedQrModalScreen> {
         }
       } else {
         // Fallback: try to find TEL= or TEL: or TEL;
-        final telMatch = RegExp(r'(TEL[:=]\s*([+\d\-\s\(\)]+))', caseSensitive: false).firstMatch(p);
+        final telMatch = RegExp(
+          r'(TEL[:=]\s*([+\d\-\s\(\)]+))',
+          caseSensitive: false,
+        ).firstMatch(p);
         if (telMatch != null) out['tel'] = telMatch.group(2) ?? '';
         // Try to extract a name after N: or NAME=
-        final nmMatch = RegExp(r'(N:|NAME=)([^;,\n]+)', caseSensitive: false).firstMatch(p);
+        final nmMatch = RegExp(
+          r'(N:|NAME=)([^;,\n]+)',
+          caseSensitive: false,
+        ).firstMatch(p);
         if (nmMatch != null) out['name'] = nmMatch.group(2) ?? '';
       }
     } catch (_) {
@@ -221,7 +232,10 @@ class _CreatedQrModalScreenState extends State<CreatedQrModalScreen> {
         backgroundColor: colorScheme.background,
         elevation: 1,
         centerTitle: true,
-        title: Text(widget.type, style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600)),
+        title: Text(
+          widget.type,
+          style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+        ),
         leading: IconButton(
           icon: Icon(Icons.close, color: colorScheme.onBackground),
           onPressed: () => Navigator.pop(context),
@@ -241,7 +255,10 @@ class _CreatedQrModalScreenState extends State<CreatedQrModalScreen> {
                       key: _repaintKey,
                       child: Container(
                         margin: const EdgeInsets.symmetric(horizontal: 50),
-                        padding: const EdgeInsets.symmetric(vertical: 30,horizontal: 40),
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 30,
+                          horizontal: 40,
+                        ),
                         decoration: BoxDecoration(
                           color: SecureScanTheme.accentBlue,
                           borderRadius: BorderRadius.circular(14),
@@ -274,7 +291,9 @@ class _CreatedQrModalScreenState extends State<CreatedQrModalScreen> {
                             const SizedBox(height: 18),
                             // simplified display text (name + phone for contact, ssid for wifi, url for url)
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12.0,
+                              ),
                               child: Text(
                                 displayShort,
                                 textAlign: TextAlign.center,
@@ -287,7 +306,9 @@ class _CreatedQrModalScreenState extends State<CreatedQrModalScreen> {
                             const SizedBox(height: 10),
                             Text(
                               widget.time,
-                              style: textTheme.bodySmall?.copyWith(color: Colors.white70),
+                              style: textTheme.bodySmall?.copyWith(
+                                color: Colors.white70,
+                              ),
                             ),
                           ],
                         ),
@@ -304,27 +325,56 @@ class _CreatedQrModalScreenState extends State<CreatedQrModalScreen> {
                           Expanded(
                             child: ElevatedButton.icon(
                               icon: _working
-                                  ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                  : const Icon(Icons.save, size: 18,color: Colors.white,),
-                              label: const Text('SAVE', style: TextStyle(color: Colors.white),),
+                                  ? SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.save,
+                                      size: 18,
+                                      color: Colors.white,
+                                    ),
+                              label: const Text(
+                                'SAVE',
+                                style: TextStyle(color: Colors.white),
+                              ),
                               onPressed: _working ? null : _saveToDocuments,
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: SecureScanTheme.accentBlue,
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
                               ),
                             ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: ElevatedButton.icon(
-                              icon: const Icon(Icons.share, size: 18,color: Colors.white),
-                              label: const Text('SHARE',style: TextStyle(color: Colors.white)),
+                              icon: const Icon(
+                                Icons.share,
+                                size: 18,
+                                color: Colors.white,
+                              ),
+                              label: const Text(
+                                'SHARE',
+                                style: TextStyle(color: Colors.white),
+                              ),
                               onPressed: _working ? null : _shareImage,
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: SecureScanTheme.accentBlue,
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
                               ),
                             ),
                           ),
@@ -333,18 +383,6 @@ class _CreatedQrModalScreenState extends State<CreatedQrModalScreen> {
                     ),
 
                     const SizedBox(height: 12),
-
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20.0),
-                      child: OutlinedButton(
-                        onPressed: _working ? null : () => Navigator.pop(context),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                        child: const Text('CLOSE'),
-                      ),
-                    ),
 
                     const SizedBox(height: 24),
                   ],

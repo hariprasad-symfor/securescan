@@ -14,12 +14,11 @@ import 'package:securescan/features/scan/screens/scan_screen_qr.dart'; // provid
 import 'package:securescan/features/scan/screens/scan_screen_qr.dart' as scan_qr;
 import 'package:securescan/features/scan/screens/scan_screen_qr.dart' as qr_screen_import;
 
-
 import 'package:securescan/features/generate/screens/generator_screen.dart';
 import 'package:securescan/features/generate/screens/my_qr_screen.dart';
 
-
 import '../features/scan/screens/qr_result_screen.dart';
+import 'package:securescan/themes.dart'; // <-- needed for SecureScanThemeController
 
 class AppDrawer extends StatelessWidget {
   const AppDrawer({
@@ -86,6 +85,7 @@ class AppDrawer extends StatelessWidget {
                       'QR & Barcode Scanner Generator',
                       style: textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.w700,
+                        fontSize: 18,
                       ),
                     ),
                   ),
@@ -98,13 +98,14 @@ class AppDrawer extends StatelessWidget {
             _DrawerTile(
               title: 'Home',
               iconPath: 'assets/icons/bottom_nav_icons/home_inactive.png',
-              iconTint:
-              currentBottomIndex == 0 ? _primaryBlue : Colors.grey[700],
+              iconTint: currentBottomIndex == 0 ? _primaryBlue : Colors.grey[700],
               onTap: () {
                 Navigator.of(context).pop();
-                if (onSelectBottomNavIndex != null) {
-                  onSelectBottomNavIndex!(0);
-                }
+                Navigator.of(context).pushReplacement(
+                  MaterialPageRoute(
+                    builder: (_) => BottomNavShell() ,
+                  ),
+                );
               },
             ),
             _divider(),
@@ -116,10 +117,10 @@ class AppDrawer extends StatelessWidget {
               iconTint: _primaryBlue,
               onTap: () {
                 Navigator.of(context).pop();
-                Navigator.push(
+                Navigator.pushReplacement(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => const ScanScreenQR(),
+                    builder: (_) =>  ScanScreenQR(),
                   ),
                 );
               },
@@ -129,7 +130,7 @@ class AppDrawer extends StatelessWidget {
             // Scan Image (from gallery) — perform inline pick + analyze and navigate to QrResultScreen when detected
             _DrawerTile(
               title: 'Scan Image',
-              iconPath: 'assets/icons/misc/scan_qr_icon_white.png',
+              iconPath: 'assets/icons/misc/scan_image_icon.png',
               iconTint: _primaryBlue,
               // Replace the existing Scan Image onTap handler with this:
               onTap: () async {
@@ -245,7 +246,7 @@ class AppDrawer extends StatelessWidget {
                 Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => const CreateQRCodePage(),
+                    builder: (_) => CreateQRScreen(),
                   ),
                 );
               },
@@ -255,7 +256,7 @@ class AppDrawer extends StatelessWidget {
             // My QR (saved contact QR)
             _DrawerTile(
               title: 'My QR',
-              iconPath: 'assets/icons/misc/create_qr_icon_white.png',
+              iconPath: 'assets/icons/misc/my_qr_icon.png',
               iconTint: _primaryBlue,
               onTap: () {
                 Navigator.of(context).pop();
@@ -315,20 +316,36 @@ class AppDrawer extends StatelessWidget {
             ),
             _divider(),
 
-            // Change Theme (placeholder)
+            // Change Theme (toggle light/dark)
             _DrawerTile(
               title: 'Change Theme',
               iconPath: 'assets/icons/misc/theme_icon.png',
               iconTint: _primaryBlue,
-              onTap: () {
+              onTap: () async {
                 Navigator.of(context).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
+
+                final currentMode = SecureScanThemeController.instance.themeModeNotifier.value;
+
+                // Determine the new mode:
+                ThemeMode newMode;
+                if (currentMode == ThemeMode.system) {
+                  // If system, infer platform brightness and toggle to opposite
+                  final platformBrightness = MediaQuery.platformBrightnessOf(context);
+                  newMode =
+                  platformBrightness == Brightness.dark ? ThemeMode.light : ThemeMode.dark;
+                } else {
+                  newMode = currentMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+                }
+
+                // Persist and apply new theme
+                await SecureScanThemeController.instance
+                    .setTheme(SecureScanThemeController.themeModeToString(newMode));
+
+                final messenger = ScaffoldMessenger.of(context);
+                messenger.showSnackBar(
                   SnackBar(
                     content: Text(
-                      'Theme toggle coming soon',
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: Colors.white,
-                      ),
+                      'Theme set to ${SecureScanThemeController.themeModeToString(newMode)}',
                     ),
                     behavior: SnackBarBehavior.floating,
                     backgroundColor: _primaryBlue,
@@ -338,22 +355,6 @@ class AppDrawer extends StatelessWidget {
             ),
 
             const Spacer(),
-
-            Padding(
-              padding: const EdgeInsets.only(
-                bottom: 20,
-                left: 20,
-                right: 20,
-              ),
-              child: Text(
-                'QR & Barcode Scanner Generator © 2025',
-                style: textTheme.bodyMedium?.copyWith(
-                  color: Colors.grey.shade500,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.2,
-                ),
-              ),
-            ),
           ],
         ),
       ),

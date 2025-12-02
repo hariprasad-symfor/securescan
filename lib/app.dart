@@ -11,12 +11,22 @@ class SecureScanApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'QR & Barcode Scanner Generator',
-      theme: SecureScanTheme.lightTheme,   // 🌞
-      darkTheme: SecureScanTheme.darkTheme,
-      home: const _LaunchDecider(),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: SecureScanThemeController.instance.themeModeNotifier,
+        builder: (context, mode, _) {
+
+         return  MaterialApp(
+            debugShowCheckedModeBanner: false,
+            title: 'QR & Barcode Scanner Generator',
+            theme: SecureScanTheme.lightTheme,
+            // 🌞
+            darkTheme: SecureScanTheme.darkTheme,
+           themeMode: mode, // <- controlled here
+
+           home: const _LaunchDecider(),
+          );
+        }
+
     );
   }
 }

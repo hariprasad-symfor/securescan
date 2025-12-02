@@ -1,5 +1,9 @@
 // lib/features/scan/screens/qr_result_screen.dart
 // Full-screen result page with CTAs, Ad space, and captured image.
+//
+// UPDATED: show Brand / Product name (when available) instead of the
+// generic "Scanned value" for product barcodes. Falls back to product
+// code / raw value when brand/product name are not available.
 
 import 'dart:io';
 import 'dart:typed_data';
@@ -67,7 +71,7 @@ class QrResultScreen extends StatelessWidget {
   // Test banner (Google’s recommended test ID)
   static const String _testBannerId = 'ca-app-pub-3940256099942544/6300978111';
 
-// Replace with YOUR production unit ID
+  // Replace with YOUR production unit ID
   static const String _prodBannerId = 'ca-app-pub-4377808055186677/5171383893';
 
   String get _bannerUnitId =>
@@ -236,16 +240,53 @@ class QrResultScreen extends StatelessWidget {
   }
 
   // -------------------- Value card --------------------
+  //
+  // UPDATED: prefer result.data['brand'] / ['product_name'] for products.
+  // Show a clear fallback order:
+  //  - brand (primary)
+  //  - product_name (secondary)
+  //  - code (if product)
+  //  - raw scanned value
 
   Widget _valueCard(TextTheme textTheme) {
-    final isProductIsbn =
-        _isProduct && (result.data?['isIsbn'] == true);
+    final bool isProductIsbn = _isProduct && (result.data?['isIsbn'] == true);
 
-    final title = isProductIsbn
-        ? 'Scanned ISBN'
-        : (_isProduct ? 'Scanned product code' : 'Scanned value');
+    // Compute title and main display lines
+    String title;
+    String mainLine;
+    String? subLine; // optional smaller subtitle (e.g., code or product_name)
 
-    final value = _displayValue();
+    if (_isProduct) {
+      // Prefer brand if available
+      final brand = (result.data?['brand'] as String?)?.trim();
+      final productName = (result.data?['product_name'] as String?)?.trim();
+      final code = result.data?['code'] ?? result.raw;
+
+      if (brand != null && brand.isNotEmpty) {
+        title = 'Brand';
+        mainLine = brand;
+        // show product name or code as subtitle if present
+        if (productName != null && productName.isNotEmpty) {
+          subLine = productName;
+        } else {
+          subLine = code?.toString();
+        }
+      } else if (productName != null && productName.isNotEmpty) {
+        title = 'Product';
+        mainLine = productName;
+        subLine = code?.toString();
+      } else {
+        // fallback to showing code
+        title = isProductIsbn ? 'Scanned ISBN' : 'Scanned Product Code';
+        mainLine = (code ?? '').toString();
+      }
+    } else if (_isEmail && result.data?['mailto'] is String) {
+      title = 'Email';
+      mainLine = result.data!['mailto'] as String;
+    } else {
+      title = 'Scanned value';
+      mainLine = result.raw;
+    }
 
     return Container(
       width: double.infinity,
@@ -265,25 +306,24 @@ class QrResultScreen extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           SelectableText(
-            value,
+            mainLine,
             style: textTheme.bodyLarge?.copyWith(
               color: Colors.black87,
             ),
           ),
+          if (subLine != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              subLine!,
+              style: textTheme.bodySmall?.copyWith(
+                color: Colors.grey.shade700,
+                fontStyle: FontStyle.italic,
+              ),
+            ),
+          ],
         ],
       ),
     );
-  }
-
-  String _displayValue() {
-    if (_isEmail && result.data?['mailto'] is String) {
-      return result.data!['mailto'] as String;
-    }
-    if (_isProduct) {
-      final code = result.data?['code'] ?? result.raw;
-      return code.toString();
-    }
-    return result.raw;
   }
 
   // -------------------- CTA Row --------------------
@@ -321,7 +361,6 @@ class QrResultScreen extends StatelessWidget {
           label: 'Open',
           onTap: () => _onOpenUrl(context),
         ),
-
         _CtaConfig(
           icon: Icons.share,
           label: 'Share',
@@ -381,7 +420,6 @@ class QrResultScreen extends StatelessWidget {
           label: 'Copy pass',
           onTap: () => _onCopyWifiPassword(context),
         ),
-
         _CtaConfig(
           icon: Icons.share,
           label: 'Share',
@@ -548,29 +586,29 @@ class QrResultScreen extends StatelessWidget {
   }
 
   Future<void> _onWebSearch(BuildContext context) async {
-    final q = _displayValue();
+    final q = _displayValueForSearch();
     final uri = Uri.https('www.google.com', '/search', {'q': q});
     await _launchOrSnack(context, uri);
   }
 
   Future<void> _onOpenUrl(BuildContext context) async {
-    final uri = Uri.parse(_displayValue());
+    final uri = Uri.parse(_displayValueForSearch());
     await _launchOrSnack(context, uri, openDirect: true);
   }
 
   Future<void> _onShare(BuildContext context) async {
-    await Share.share(_displayValue());
+    await Share.share(_displayValueForSearch());
   }
 
   Future<void> _onCopy(BuildContext context) async {
-    await Clipboard.setData(ClipboardData(text: _displayValue()));
+    await Clipboard.setData(ClipboardData(text: _displayValueForSearch()));
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Copied to clipboard')),
     );
   }
 
   Future<void> _onCall(BuildContext context) async {
-    String value = _displayValue();
+    String value = _displayValueForSearch();
     String? phoneToCall;
 
     // If this is a vCard payload, try to extract the first phone number
@@ -600,19 +638,19 @@ class QrResultScreen extends StatelessWidget {
   }
 
   Future<void> _onSms(BuildContext context) async {
-    final uri = Uri.parse('sms:${_displayValue()}');
+    final uri = Uri.parse('sms:${_displayValueForSearch()}');
     await _launchOrSnack(context, uri, openDirect: true);
   }
 
   Future<void> _onComposeEmail(BuildContext context) async {
-    final addr = _displayValue();
+    final addr = _displayValueForSearch();
     final uri = Uri.parse('mailto:$addr');
     await _launchOrSnack(context, uri, openDirect: true);
   }
 
   Future<void> _onCopyWifiPassword(BuildContext context) async {
     final pass = (result.data?['password'] ?? '') as String;
-    final text = pass.isEmpty ? _displayValue() : pass;
+    final text = pass.isEmpty ? _displayValueForSearch() : pass;
     await Clipboard.setData(ClipboardData(text: text));
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Wi-Fi password copied')),
@@ -623,7 +661,7 @@ class QrResultScreen extends StatelessWidget {
   /// open it with the default Contacts app (via share sheet).
   Future<void> _onAddContact(BuildContext context) async {
     try {
-      final vcard = _displayValue(); // should be full BEGIN:VCARD ... text
+      final vcard = _displayValueForSearch(); // should be full BEGIN:VCARD ... text
 
       if (!vcard.contains('BEGIN:VCARD')) {
         // Fallback: just copy text if this isn't a vCard payload
@@ -656,7 +694,7 @@ class QrResultScreen extends StatelessWidget {
       );
     } catch (_) {
       // Last-resort fallback
-      await Clipboard.setData(ClipboardData(text: _displayValue()));
+      await Clipboard.setData(ClipboardData(text: _displayValueForSearch()));
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -669,7 +707,7 @@ class QrResultScreen extends StatelessWidget {
   }
 
   Future<void> _onAddCalendar(BuildContext context) async {
-    await Clipboard.setData(ClipboardData(text: _displayValue()));
+    await Clipboard.setData(ClipboardData(text: _displayValueForSearch()));
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('Event data copied – import it into your Calendar app.'),
@@ -690,7 +728,7 @@ class QrResultScreen extends StatelessWidget {
       uri = Uri.parse(
           'https://www.google.com/maps/search/?api=1&query=$lat,$lng');
     } else {
-      final q = _displayValue();
+      final q = _displayValueForSearch();
       uri = Uri.parse(
           'https://www.google.com/maps/search/?api=1&query=$q');
     }
@@ -752,6 +790,8 @@ class QrResultScreen extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // Keep captured image section (user still may want to see the frame),
+        // but the main value card now emphasizes Brand/Product instead.
         Text(
           'Captured image',
           style: textTheme.titleMedium?.copyWith(
@@ -772,6 +812,31 @@ class QrResultScreen extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  // -------------------- Utilities --------------------
+
+  // Value used for sharing / web search / copy etc. Prefer brand/product_name
+  // for product results because that is more useful to users when searching.
+  String _displayValueForSearch() {
+    if (_isProduct) {
+      final brand = (result.data?['brand'] as String?)?.trim();
+      final productName = (result.data?['product_name'] as String?)?.trim();
+      final code = result.data?['code'] ?? result.raw;
+
+      if (brand != null && brand.isNotEmpty && productName != null && productName.isNotEmpty) {
+        return '$brand $productName';
+      }
+      if (brand != null && brand.isNotEmpty) return brand;
+      if (productName != null && productName.isNotEmpty) return productName;
+      return code?.toString() ?? result.raw;
+    }
+
+    if (_isEmail && result.data?['mailto'] is String) {
+      return result.data!['mailto'] as String;
+    }
+
+    return result.raw;
   }
 }
 

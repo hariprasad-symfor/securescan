@@ -1,18 +1,11 @@
 // settings_screen.dart
 import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:securescan/widgets/app_drawer.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:securescan/features/generate/screens/generator_screen.dart';
-import 'package:securescan/features/scan/screens/scan_screen_qr.dart';
-import 'package:securescan/themes.dart';
-
 import 'package:google_mobile_ads/google_mobile_ads.dart';
-
-import '../../history/screens/history_screen.dart';
+import 'package:securescan/themes.dart'; // <-- NEW: Theme Controller
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -27,29 +20,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   static const _primaryBlue = Color(0xFF0A66FF);
 
-  // ---- Banner ad fields ----
+  // ---- Banner Ad fields ----
   BannerAd? _bannerAd;
   bool _isBannerAdReady = false;
 
-  // Google's test banner id for development
   static const String _googleTestBannerAdUnitId =
       'ca-app-pub-3940256099942544/6300978111';
 
-  // Replace with your production ad unit id
   static const String _productionBannerAdUnitId =
       'ca-app-pub-4377808055186677/6450297239';
 
-  String get _adUnitId => kDebugMode ? _googleTestBannerAdUnitId : _productionBannerAdUnitId;
+  String get _adUnitId =>
+      kDebugMode ? _googleTestBannerAdUnitId : _productionBannerAdUnitId;
 
-  // optional retry attempts
   int _loadAttempts = 0;
   static const int _maxLoadAttempts = 3;
 
   @override
   void initState() {
     super.initState();
-    _loadThemePreference();
+
+    // Sync selected theme with saved setting
+    selectedTheme = SecureScanThemeController
+        .themeModeToString(SecureScanThemeController.instance.themeModeNotifier.value);
+
+    SecureScanThemeController.instance.themeModeNotifier
+        .addListener(_listenThemeChanges);
+
     _loadBannerAd();
+  }
+
+  void _listenThemeChanges() {
+    setState(() {
+      selectedTheme = SecureScanThemeController.themeModeToString(
+        SecureScanThemeController.instance.themeModeNotifier.value,
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    SecureScanThemeController.instance.themeModeNotifier
+        .removeListener(_listenThemeChanges);
+
+    _bannerAd?.dispose();
+    super.dispose();
   }
 
   // ---- Banner loader with retries ----
@@ -60,7 +75,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       request: const AdRequest(),
       size: AdSize.banner,
       listener: BannerAdListener(
-        onAdLoaded: (ad) {
+        onAdLoaded: (_) {
           setState(() {
             _isBannerAdReady = true;
             _loadAttempts = 0;
@@ -70,12 +85,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ad.dispose();
           _isBannerAdReady = false;
           _loadAttempts += 1;
-          debugPrint('[Settings] Banner failed to load: $error (attempt $_loadAttempts)');
+
           if (_loadAttempts <= _maxLoadAttempts) {
-            final delaySeconds = 1 << (_loadAttempts - 1); // 1,2,4
-            Future.delayed(Duration(seconds: delaySeconds), _loadBannerAd);
-          } else {
-            debugPrint('[Settings] Banner: giving up after $_loadAttempts attempts.');
+            final delay = Duration(seconds: 1 << (_loadAttempts - 1)); // 1,2,4 sec
+            Future.delayed(delay, _loadBannerAd);
           }
           setState(() {});
         },
@@ -84,28 +97,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _bannerAd!.load();
   }
 
-  @override
-  void dispose() {
-    _bannerAd?.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadThemePreference() async {
-    final prefs = await SharedPreferences.getInstance();
-    final mode = prefs.getString('themeMode') ?? 'System Mode';
-    setState(() => selectedTheme = mode);
-  }
-
-  Future<void> _saveThemePreference(String mode) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('themeMode', mode);
+  // ---- Save Theme ----
+  Future<void> _changeTheme(String mode) async {
+    await SecureScanThemeController.instance.setTheme(mode);
 
     setState(() => selectedTheme = mode);
-    // NOTE: calling platformBrightness directly doesn't change app theme.
-    // You should wire this into your app-level ThemeController if you have one.
+
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Theme set to $mode'),
+        content: Text("Theme set to $mode"),
         backgroundColor: _primaryBlue,
         behavior: SnackBarBehavior.floating,
       ),
@@ -114,21 +114,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
     final theme = Theme.of(context);
+    final textTheme = theme.textTheme;
     final isDark = theme.brightness == Brightness.dark;
 
-    // Ad height 0 when not ready (so nothing is shown)
     final adHeight = _isBannerAdReady && _bannerAd != null
         ? _bannerAd!.size.height.toDouble()
         : 0.0;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-
-      // ---------------- Drawer ----------------
       drawer: const AppDrawer(),
-      // ---------------- AppBar ----------------
       appBar: AppBar(
         backgroundColor: theme.appBarTheme.backgroundColor,
         elevation: 0.5,
@@ -141,13 +137,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         centerTitle: true,
         title: Text(
           "Settings",
-          style: textTheme.headlineSmall?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
+          style: textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
         ),
       ),
 
-      // ---------------- Body ----------------
       body: Column(
         children: [
           const SizedBox(height: 10),
@@ -169,7 +162,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   Container(
                     width: 60,
-                    height: double.infinity,
                     decoration: BoxDecoration(
                       color: isDark ? Colors.white10 : const Color(0xFFF4F4F4),
                       borderRadius: const BorderRadius.only(
@@ -185,29 +177,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                   ),
+
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.only(left: 16, right: 8),
                       child: DropdownButtonHideUnderline(
                         child: DropdownButton<String>(
                           value: selectedTheme,
-                          icon: Icon(
-                            Icons.arrow_drop_down,
-                            color: isDark ? Colors.white : Colors.black,
-                          ),
+                          icon: Icon(Icons.arrow_drop_down,
+                              color: isDark ? Colors.white : Colors.black),
                           dropdownColor: isDark ? Colors.black : Colors.white,
-                          style: textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w500,
-                            color: isDark ? Colors.white : Colors.black,
+                          style: textTheme.bodyLarge?.copyWith(
+                            fontWeight: FontWeight.w600,
                           ),
-                          items: themeModes.map((String theme) {
+                          items: themeModes.map((String mode) {
                             return DropdownMenuItem<String>(
-                              value: theme,
-                              child: Text(theme),
+                              value: mode,
+                              child: Text(mode),
                             );
                           }).toList(),
                           onChanged: (value) {
-                            if (value != null) _saveThemePreference(value);
+                            if (value != null) _changeTheme(value);
                           },
                         ),
                       ),
@@ -260,7 +250,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
 
-          // ---------- Banner Ad spot: shows nothing until ad is ready ----------
+          // BANNER AD
           SizedBox(
             width: double.infinity,
             height: adHeight,
@@ -278,14 +268,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
-
-  // ---------------- Utility Widgets ----------------
-
-  static Widget _divider() => Divider(
-    height: 1,
-    thickness: 1,
-    color: const Color(0xFF000000).withOpacity(0.1),
-  );
 
   Widget _buildSettingsTile({
     required IconData icon,
@@ -314,7 +296,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Container(
                 width: 60,
-                height: double.infinity,
                 decoration: BoxDecoration(
                   color: isDark ? Colors.white10 : const Color(0xFFF4F4F4),
                   borderRadius: const BorderRadius.only(
@@ -339,40 +320,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// Drawer Tile Widget (kept to match your existing style)
-class _DrawerTile extends StatelessWidget {
-  const _DrawerTile({
-    required this.title,
-    required this.iconPath,
-    required this.onTap,
-    this.iconTint,
-  });
-
-  final String title;
-  final String iconPath;
-  final VoidCallback onTap;
-  final Color? iconTint;
-
-  @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-      leading: Image.asset(iconPath, width: 20, height: 20, color: iconTint),
-      title: Text(
-        title,
-        style: textTheme.bodyLarge?.copyWith(
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-      onTap: onTap,
-      horizontalTitleGap: 16,
-      minLeadingWidth: 28,
     );
   }
 }

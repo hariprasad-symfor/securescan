@@ -40,21 +40,24 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   final List<Map<String, String>> onboardingData = [
     {
-      'title': 'Scan Anything. Instantly.',
-      'subtitle': 'Fast, accurate scans for any QR or barcode.',
-      'image': 'assets/QR.png',
+      'title': 'Quick scan QR & Barcodes',
+      'subtitle': 'Quick scan any QR codes /barcodes and get results instantly',
+      'image': 'assets/1.png', // Phone scanning QR (e.g. product)
     },
     {
-      'title': 'Stay Safe, Always.',
-      'subtitle': 'Every link is verified with Google Safe Browsing.',
-      'image': 'assets/QR.png',
+      'title': 'Get product information',
+      'subtitle':
+      'Scan product barcode to get product information and other products information',
+      'image': 'assets/2.png', // QR + blue shield/checkmark
     },
     {
-      'title': 'Generate & Share in Seconds.',
-      'subtitle': 'Create and share custom QR codes in one tap.',
-      'image': 'assets/QR.png',
+      'title': 'Create Multiple QR codes',
+      'subtitle':
+      'A powerful generator meets all your needs for creating QR codes',
+      'image': 'assets/3.png', // Phone + share icons
     },
   ];
+
 
   // ---------------- Banner ad fields ----------------
   BannerAd? _bannerAd;
@@ -160,52 +163,53 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     itemCount: onboardingData.length,
                     itemBuilder: (context, index) {
                       final data = onboardingData[index];
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            // Illustration
-                            Container(
-                              width: double.infinity,
-                              height: 300,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(20),
-                                image: DecorationImage(
-                                  image: AssetImage(data['image']!),
-                                  fit: BoxFit.contain,
+                      return Column(
+                        mainAxisAlignment: MainAxisAlignment.start,
+                        crossAxisAlignment:
+                        CrossAxisAlignment.start, // Ensures left alignment
+                        children: [
+                          // Graphic Placeholder (illustration)
+                          Container(
+                            width: double.infinity,
+                            height: 450,
+                            decoration: BoxDecoration(
+                              image: DecorationImage(
+                                image: Image.asset(data['image']!).image,
+                                fit: BoxFit.contain,
+                              ),
+                            ),
+                          ),
+
+                          // Apply left padding ONLY to text section
+                          Padding(
+                            padding: const EdgeInsets.only(left: 20.0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  data['title']!,
+                                  style: const TextStyle(
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF000000),
+                                  ),
                                 ),
-                              ),
-                            ),
-                            const SizedBox(height: 40),
+                                const SizedBox(height: 14),
 
-                            // Title (Poppins SemiBold, 22–24sp)
-                            Text(
-                              data['title']!,
-                              textAlign: TextAlign.center,
-                              style: textTheme.titleLarge?.copyWith(
-                                color: isDark
-                                    ? Colors.white
-                                    : SecureScanTheme.brandBlue,
-                              ),
+                                Text(
+                                  data['subtitle']!,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    color: Colors.black54,
+                                    height: 1.5,
+                                  ),
+                                ),
+                              ],
                             ),
-
-                            const SizedBox(height: 14),
-
-                            // Subtitle (Inter Regular, gray)
-                            Text(
-                              data['subtitle']!,
-                              textAlign: TextAlign.center,
-                              style: textTheme.bodyMedium?.copyWith(
-                                color: isDark
-                                    ? Colors.white70
-                                    : SecureScanTheme.brandGray,
-                                height: 1.5,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       );
+
                     },
                   ),
                 ),
